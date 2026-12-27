@@ -477,7 +477,12 @@ describe("MessageDTO com autor", () => {
       content: "hello",
       createdAt: now,
       updatedAt: now,
-      author: { displayName: "Elysium Dev", username: "elysium_dev", nameColor: "#3b82f6" },
+      author: {
+        displayName: "Elysium Dev",
+        username: "elysium_dev",
+        avatarUrl: "https://cdn.example.com/u1.png",
+        nameColor: "#3b82f6",
+      },
     } as any);
     const res = await sendChannelMessage({
       channelId: "ch-1",
@@ -487,11 +492,12 @@ describe("MessageDTO com autor", () => {
     });
     expect(res.message.authorDisplayName).toBe("Elysium Dev");
     expect(res.message.authorUsername).toBe("elysium_dev");
+    expect(res.message.authorAvatarUrl).toBe("https://cdn.example.com/u1.png");
     expect(res.message.authorColor).toBe("#3b82f6");
     expect(prisma.message.create).toHaveBeenCalledWith(
       expect.objectContaining({
         include: {
-          author: { select: { displayName: true, username: true, nameColor: true } },
+          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
         },
       })
     );
@@ -506,17 +512,23 @@ describe("MessageDTO com autor", () => {
       content: id,
       createdAt: new Date("2026-10-10T12:00:00Z"),
       updatedAt: new Date("2026-10-10T12:00:00Z"),
-      author: { displayName: "Elysium Dev", username: "elysium_dev", nameColor: "#3b82f6" },
+      author: {
+        displayName: "Elysium Dev",
+        username: "elysium_dev",
+        avatarUrl: "https://cdn.example.com/u1.png",
+        nameColor: "#3b82f6",
+      },
     });
     vi.mocked(prisma.message.findMany).mockResolvedValue([mk("m1")] as any);
     const res = await listChannelMessages({ channelId: "ch-1", userId: "user-1" });
     expect(res.messages[0].authorDisplayName).toBe("Elysium Dev");
     expect(res.messages[0].authorUsername).toBe("elysium_dev");
+    expect(res.messages[0].authorAvatarUrl).toBe("https://cdn.example.com/u1.png");
     expect(res.messages[0].authorColor).toBe("#3b82f6");
     expect(prisma.message.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         include: {
-          author: { select: { displayName: true, username: true, nameColor: true } },
+          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
         },
       })
     );
