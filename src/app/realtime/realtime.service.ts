@@ -24,7 +24,12 @@ export function toMessageDTO(message: {
   content: string;
   createdAt: Date;
   updatedAt: Date;
-  author?: { displayName: string; username: string; nameColor?: string | null } | null;
+  author?: {
+    displayName: string;
+    username: string;
+    avatarUrl?: string | null;
+    nameColor?: string | null;
+  } | null;
 }) {
   return {
     id: message.id,
@@ -36,6 +41,7 @@ export function toMessageDTO(message: {
     updatedAt: message.updatedAt.toISOString(),
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
+    authorAvatarUrl: message.author?.avatarUrl ?? null,
     authorColor: message.author?.nameColor ?? null,
   };
 }
@@ -79,7 +85,7 @@ export async function sendChannelMessage(input: {
         clientMessageId: input.clientMessageId,
       },
       include: {
-        author: { select: { displayName: true, username: true, nameColor: true } },
+        author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
       },
     });
     return { message: toMessageDTO(created), deduplicated: false };
@@ -91,7 +97,7 @@ export async function sendChannelMessage(input: {
       const existing = await prisma.message.findUnique({
         where: { clientMessageId: input.clientMessageId },
         include: {
-          author: { select: { displayName: true, username: true, nameColor: true } },
+          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
         },
       });
       if (existing) {
@@ -131,7 +137,7 @@ export async function listChannelMessages(input: {
     orderBy: { createdAt: "desc" },
     take: limit + 1,
     include: {
-      author: { select: { displayName: true, username: true, nameColor: true } },
+      author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
     },
   });
 
