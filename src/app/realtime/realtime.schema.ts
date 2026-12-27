@@ -38,6 +38,13 @@ export const createGuildSchema = z.object({
 
 export type CreateGuildInput = z.infer<typeof createGuildSchema>;
 
+export const updateGuildSchema = z.object({
+  name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
+  description: z.string().max(500).optional(),
+});
+
+export type UpdateGuildInput = z.infer<typeof updateGuildSchema>;
+
 export const createChannelSchema = z.object({
   guildId: z.string().min(1, "guildId é obrigatório"),
   name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
@@ -46,6 +53,13 @@ export const createChannelSchema = z.object({
 });
 
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
+
+export const updateChannelSchema = z.object({
+  name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
+  topic: z.string().max(500).optional(),
+});
+
+export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
 
 export const addMemberSchema = z.object({
   userId: z.string().min(1, "userId é obrigatório"),

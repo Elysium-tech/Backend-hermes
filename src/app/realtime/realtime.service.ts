@@ -10,6 +10,8 @@ import type {
   CreateChannelInput,
   CreateGuildInput,
   PresenceStatus,
+  UpdateChannelInput,
+  UpdateGuildInput,
 } from "./realtime.schema";
 
 export interface AuthContext {
@@ -24,7 +26,12 @@ export function toMessageDTO(message: {
   content: string;
   createdAt: Date;
   updatedAt: Date;
-  author?: { displayName: string; username: string; nameColor?: string | null } | null;
+  author?: {
+    displayName: string;
+    username: string;
+    avatarUrl?: string | null;
+    nameColor?: string | null;
+  } | null;
 }) {
   return {
     id: message.id,
@@ -36,6 +43,7 @@ export function toMessageDTO(message: {
     updatedAt: message.updatedAt.toISOString(),
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
+    authorAvatarUrl: message.author?.avatarUrl ?? null,
     authorColor: message.author?.nameColor ?? null,
   };
 }
@@ -79,7 +87,7 @@ export async function sendChannelMessage(input: {
         clientMessageId: input.clientMessageId,
       },
       include: {
-        author: { select: { displayName: true, username: true, nameColor: true } },
+        author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
       },
     });
     return { message: toMessageDTO(created), deduplicated: false };
@@ -91,7 +99,7 @@ export async function sendChannelMessage(input: {
       const existing = await prisma.message.findUnique({
         where: { clientMessageId: input.clientMessageId },
         include: {
-          author: { select: { displayName: true, username: true, nameColor: true } },
+          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
         },
       });
       if (existing) {
@@ -131,7 +139,7 @@ export async function listChannelMessages(input: {
     orderBy: { createdAt: "desc" },
     take: limit + 1,
     include: {
-      author: { select: { displayName: true, username: true, nameColor: true } },
+      author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
     },
   });
 
@@ -254,6 +262,7 @@ export interface ChannelMemberDTO {
   role: string;
   displayName: string;
   username: string;
+  avatarUrl: string | null;
   color: string | null;
   status: PresenceStatus;
   lastSeenAt: string | null;
@@ -272,6 +281,7 @@ export async function listChannelMembers(
         select: {
           displayName: true,
           username: true,
+          avatarUrl: true,
           nameColor: true,
           status: true,
           lastSeenAt: true,
@@ -293,6 +303,7 @@ export async function listChannelMembers(
         role: m.role,
         displayName: m.user?.displayName ?? "",
         username: m.user?.username ?? "",
+        avatarUrl: m.user?.avatarUrl ?? null,
         color: m.user?.nameColor ?? null,
         status: snapshot.status,
         lastSeenAt: snapshot.lastSeenAt,
@@ -392,4 +403,76 @@ export async function acceptInvite(
   });
 
   return { guildId: invite.guildId, firstChannelId: channels[0].id };
+}
+
+export async function updateGuild(
+  userId: string,
+  guildId: string,
+  input: UpdateGuildInput
+) {
+  const guild = await prisma.guild.findUnique({ where: { id: guildId } });
+  if (!guild) {
+    throw new NotFoundError("Servidor não encontrado");
+  }
+  if (guild.ownerId !== userId) {
+    throw new ForbiddenError("Apenas o dono do servidor pode editá-lo");
+  }
+  return prisma.guild.update({
+    where: { id: guildId },
+    data: {
+      name: input.name,
+      ...(input.description !== undefined ? { description: input.description } : {}),
+    },
+  });
+}
+
+export async function deleteGuild(userId: string, guildId: string) {
+  const guild = await prisma.guild.findUnique({ where: { id: guildId } });
+  if (!guild) {
+    throw new NotFoundError("Servidor não encontrado");
+  }
+  if (guild.ownerId !== userId) {
+    throw new ForbiddenError("Apenas o dono do servidor pode apagá-lo");
+  }
+  await prisma.guild.delete({ where: { id: guildId } });
+  return { id: guildId };
+}
+
+export async function updateChannel(
+  userId: string,
+  channelId: string,
+  input: UpdateChannelInput
+) {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    include: { guild: { select: { ownerId: true } } },
+  });
+  if (!channel) {
+    throw new NotFoundError("Canal não encontrado");
+  }
+  if (channel.guild.ownerId !== userId) {
+    throw new ForbiddenError("Apenas o dono do servidor pode editar canais");
+  }
+  return prisma.channel.update({
+    where: { id: channelId },
+    data: {
+      name: input.name,
+      ...(input.topic !== undefined ? { topic: input.topic } : {}),
+    },
+  });
+}
+
+export async function deleteChannel(userId: string, channelId: string) {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    include: { guild: { select: { ownerId: true } } },
+  });
+  if (!channel) {
+    throw new NotFoundError("Canal não encontrado");
+  }
+  if (channel.guild.ownerId !== userId) {
+    throw new ForbiddenError("Apenas o dono do servidor pode apagar canais");
+  }
+  await prisma.channel.delete({ where: { id: channelId } });
+  return { id: channelId, guildId: channel.guildId };
 }
