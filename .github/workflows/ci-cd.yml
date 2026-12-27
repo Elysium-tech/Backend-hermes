@@ -1,0 +1,52 @@
+name: CI/CD Backend
+
+on:
+  push:
+    branches: [main, homolog, ci/setup-github-actions]
+  pull_request:
+    branches: [main, homolog]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npm test
+      - run: npm run build
+
+  deploy:
+    needs: test-and-build
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/homolog')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH
+        env:
+          SSH_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_key
+          chmod 600 ~/.ssh/id_key
+          if [ "${{ github.ref_name }}" = "main" ]; then
+            APP_DIR="/opt/hermes/backend"
+            SVC="hermes-backend"
+          else
+            APP_DIR="/opt/hermes-homolog/backend"
+            SVC="hermes-homolog-backend"
+          fi
+          ssh -i ~/.ssh/id_key -o StrictHostKeyChecking=accept-new "$SSH_USER@$SSH_HOST" "
+            set -e
+            cd $APP_DIR
+            git pull --ff-only origin ${{ github.ref_name }}
+            npm install --no-audit --no-fund
+            npx prisma generate
+            npx prisma migrate deploy
+            NODE_OPTIONS='--max-old-space-size=1536' npm run build
+            sudo systemctl restart $SVC
+          "
