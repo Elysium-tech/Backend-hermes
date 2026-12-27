@@ -8,6 +8,7 @@ import {
   createInvite,
   listGuildsForUser,
 } from "../realtime/realtime.service";
+import { listGuildCallParticipantsForUser } from "../realtime/call.service";
 
 export const guildRoutes = Router();
 
@@ -41,6 +42,24 @@ guildRoutes.post(
       return res
         .status(201)
         .json(ApiResponseFactory.success(result, "Servidor criado", 201));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+guildRoutes.get(
+  "/:id/call-participants",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = await listGuildCallParticipantsForUser(
+        req.params.id as string,
+        req.user!.id
+      );
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(result, "Participantes carregados"));
     } catch (err) {
       next(err);
     }

@@ -11,6 +11,7 @@ export async function getProfileUseCase(identifier: string) {
       username: true,
       displayName: true,
       avatarUrl: true,
+      nameColor: true,
       bio: true,
       status: true,
       createdAt: true,

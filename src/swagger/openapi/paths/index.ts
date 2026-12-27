@@ -224,6 +224,13 @@ export const profilePaths = {
                 displayName: { type: "string", example: "Novo Nome" },
                 bio: { type: "string", example: "Bio personalizada no Elysium" },
                 avatarUrl: { type: "string", format: "uri", example: "https://example.com/avatar.png" },
+                nameColor: {
+                  type: "string",
+                  nullable: true,
+                  pattern: "^#[0-9a-fA-F]{6}$",
+                  example: "#3b82f6",
+                  description: "Cor do nome do usuário (#RRGGBB) ou null para cor automática",
+                },
                 status: {
                   type: "string",
                   enum: ["ONLINE", "OFFLINE", "IDLE", "DO_NOT_DISTURB"],

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { prisma } from "../database/prisma";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
 import { NotFoundError } from "../@types/errors/not-found-error";
@@ -12,6 +13,46 @@ export interface CallRoomIdentity {
   room: string;
   guildId: string;
   channelId: string;
+}
+
+export interface CallParticipant {
+  userId: string;
+  displayName: string;
+  username: string;
+  avatarUrl: string | null;
+  color: string | null;
+  joinedAt: string;
+}
+
+interface StoredCallParticipant extends CallParticipant {
+  socketId: string;
+}
+
+export interface CallChatMessage {
+  id: string;
+  clientMessageId: string;
+  userId: string;
+  displayName: string;
+  username: string;
+  color: string | null;
+  content: string;
+  createdAt: string;
+}
+
+interface CallRoomState {
+  guildId: string;
+  channelId: string;
+  participants: Map<string, StoredCallParticipant>;
+  chat: CallChatMessage[];
+}
+
+const MAX_CALL_CHAT_MESSAGES = 200;
+
+/** Estado em memória das calls ativas (participantes + chat da chamada). */
+const callRooms = new Map<string, CallRoomState>();
+
+export function resetCallRooms(): void {
+  callRooms.clear();
 }
 
 /** Room de chamada por guild+canal: `call:{guildId}:{channelId}`. */
@@ -67,6 +108,179 @@ export async function createCallRoom(input: {
   await input.socket.join(room);
 
   return { room, guildId: input.guildId, channelId: input.channelId };
+}
+
+function toPublicParticipant(entry: StoredCallParticipant): CallParticipant {
+  return {
+    userId: entry.userId,
+    displayName: entry.displayName,
+    username: entry.username,
+    avatarUrl: entry.avatarUrl,
+    color: entry.color,
+    joinedAt: entry.joinedAt,
+  };
+}
+
+function stateForRoom(room: string, guildId: string, channelId: string): CallRoomState {
+  const existing = callRooms.get(room);
+  if (existing) return existing;
+  const state: CallRoomState = {
+    guildId,
+    channelId,
+    participants: new Map(),
+    chat: [],
+  };
+  callRooms.set(room, state);
+  return state;
+}
+
+/** Deduplica por userId (mesma pessoa em duas abas conta uma vez). */
+export function listCallParticipants(room: string): CallParticipant[] {
+  const state = callRooms.get(room);
+  if (!state) return [];
+  const byUser = new Map<string, StoredCallParticipant>();
+  for (const entry of state.participants.values()) {
+    const current = byUser.get(entry.userId);
+    if (!current || entry.joinedAt < current.joinedAt) {
+      byUser.set(entry.userId, entry);
+    }
+  }
+  return [...byUser.values()]
+    .sort((a, b) => a.joinedAt.localeCompare(b.joinedAt))
+    .map(toPublicParticipant);
+}
+
+export function joinCallParticipant(input: {
+  room: string;
+  guildId: string;
+  channelId: string;
+  userId: string;
+  socketId: string;
+  displayName: string;
+  username: string;
+  avatarUrl?: string | null;
+  color?: string | null;
+}): CallParticipant[] {
+  const state = stateForRoom(input.room, input.guildId, input.channelId);
+  state.participants.set(input.socketId, {
+    socketId: input.socketId,
+    userId: input.userId,
+    displayName: input.displayName,
+    username: input.username,
+    avatarUrl: input.avatarUrl ?? null,
+    color: input.color ?? null,
+    joinedAt: new Date().toISOString(),
+  });
+  return listCallParticipants(input.room);
+}
+
+export function removeCallParticipant(
+  room: string,
+  socketId: string
+): { guildId: string; channelId: string; participants: CallParticipant[] } | null {
+  const state = callRooms.get(room);
+  if (!state) return null;
+  const { guildId, channelId } = state;
+  state.participants.delete(socketId);
+  if (state.participants.size === 0) {
+    callRooms.delete(room);
+  }
+  return { guildId, channelId, participants: listCallParticipants(room) };
+}
+
+export function findCallParticipantByUser(
+  room: string,
+  userId: string
+): CallParticipant | null {
+  const state = callRooms.get(room);
+  if (!state) return null;
+  for (const entry of state.participants.values()) {
+    if (entry.userId === userId) return toPublicParticipant(entry);
+  }
+  return null;
+}
+
+/** Participantes agrupados por channelId para todos os canais da guild. */
+export function getGuildCallParticipants(
+  guildId: string
+): Record<string, CallParticipant[]> {
+  const result: Record<string, CallParticipant[]> = {};
+  for (const [room, state] of callRooms) {
+    if (state.guildId !== guildId) continue;
+    const participants = listCallParticipants(room);
+    if (participants.length > 0) {
+      result[state.channelId] = participants;
+    }
+  }
+  return result;
+}
+
+/** Valida acesso à guild e devolve os participantes de call por canal. */
+export async function listGuildCallParticipantsForUser(
+  guildId: string,
+  userId: string
+): Promise<{ channels: Record<string, CallParticipant[]> }> {
+  const guild = await prisma.guild.findUnique({
+    where: { id: guildId },
+    select: { id: true, ownerId: true },
+  });
+  if (!guild) {
+    throw new NotFoundError("Servidor não encontrado");
+  }
+  if (guild.ownerId !== userId) {
+    const membership = await prisma.channelMember.findFirst({
+      where: { userId, channel: { guildId } },
+      select: { id: true },
+    });
+    if (!membership) {
+      throw new ForbiddenError("Sem acesso a este servidor");
+    }
+  }
+  return { channels: getGuildCallParticipants(guildId) };
+}
+
+export function listCallChatMessages(room: string): CallChatMessage[] {
+  const state = callRooms.get(room);
+  if (!state) return [];
+  return [...state.chat];
+}
+
+export function appendCallChatMessage(
+  room: string,
+  input: {
+    clientMessageId: string;
+    userId: string;
+    displayName: string;
+    username: string;
+    color?: string | null;
+    content: string;
+  }
+): { message: CallChatMessage; deduplicated: boolean } {
+  const state = callRooms.get(room);
+  if (!state) {
+    throw new NotFoundError("Chamada não encontrada");
+  }
+  const existing = state.chat.find(
+    (message) => message.clientMessageId === input.clientMessageId
+  );
+  if (existing) {
+    return { message: existing, deduplicated: true };
+  }
+  const message: CallChatMessage = {
+    id: randomUUID(),
+    clientMessageId: input.clientMessageId,
+    userId: input.userId,
+    displayName: input.displayName,
+    username: input.username,
+    color: input.color ?? null,
+    content: input.content,
+    createdAt: new Date().toISOString(),
+  };
+  state.chat.push(message);
+  if (state.chat.length > MAX_CALL_CHAT_MESSAGES) {
+    state.chat.splice(0, state.chat.length - MAX_CALL_CHAT_MESSAGES);
+  }
+  return { message, deduplicated: false };
 }
 
 export interface CallSignal {

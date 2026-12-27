@@ -15,6 +15,7 @@ model User {
   displayName  String
   passwordHash String
   avatarUrl    String?
+  nameColor    String?
   bio          String?
   status       String   @default("ONLINE")
   lastSeenAt   DateTime?

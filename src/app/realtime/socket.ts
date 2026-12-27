@@ -8,7 +8,15 @@ import { env } from "../config";
 import { prisma } from "../database/prisma";
 import { logger } from "../../shared/logger";
 import { UnauthorizedError } from "../@types/errors/unauthorized-error";
-import { sendMessageSchema, joinChannelSchema, callJoinSchema, callSignalSchema, callLeaveSchema, presenceSetSchema } from "./realtime.schema";
+import {
+  sendMessageSchema,
+  joinChannelSchema,
+  callJoinSchema,
+  callSignalSchema,
+  callLeaveSchema,
+  callChatSendSchema,
+  presenceSetSchema,
+} from "./realtime.schema";
 import {
   assertChannelMembership,
   sendChannelMessage,
@@ -19,6 +27,12 @@ import {
   createCallRoom,
   storeLastSignal,
   clearCallSignals,
+  joinCallParticipant,
+  removeCallParticipant,
+  listCallParticipants,
+  listCallChatMessages,
+  appendCallChatMessage,
+  findCallParticipantByUser,
   type CallSignal,
 } from "./call.service";
 
@@ -245,6 +259,32 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
 
   // ---- WebRTC signaling (chamadas) ----
 
+  function broadcastCallParticipants(
+    room: string,
+    guildId: string,
+    channelId: string
+  ): void {
+    io.to(roomForGuild(guildId))
+      .to(room)
+      .emit("call:participants", {
+        guildId,
+        channelId,
+        participants: listCallParticipants(room),
+      });
+  }
+
+  // Remove a presença na call quando o socket cai sem chamar call:leave.
+  socket.on("disconnect", () => {
+    const room = socket.data.callRoom as string | undefined;
+    if (!room) return;
+    const removed = removeCallParticipant(room, socket.id);
+    clearCallSignals(userId);
+    delete socket.data.callRoom;
+    if (removed) {
+      broadcastCallParticipants(room, removed.guildId, removed.channelId);
+    }
+  });
+
   // Entra na room call:{guildId}:{channelId} após validar guild/canal/membership.
   // Usuário vem SEMPRE de socket.data.user.id (JWT verificado no handshake);
   // o userId do payload só precisa conferir com o autenticado.
@@ -270,13 +310,31 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         userId,
         socket,
       });
+      const profile = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { displayName: true, username: true, avatarUrl: true, nameColor: true },
+      });
+      joinCallParticipant({
+        room: identity.room,
+        guildId,
+        channelId,
+        userId,
+        socketId: socket.id,
+        displayName: profile?.displayName || profile?.username || userId,
+        username: profile?.username || "",
+        avatarUrl: profile?.avatarUrl ?? null,
+        color: profile?.nameColor ?? null,
+      });
       // Guarda a room atual: call:signal usa esse contexto p/ relay.
       socket.data.callRoom = identity.room;
+      broadcastCallParticipants(identity.room, guildId, channelId);
       return ack?.({
         ok: true,
         room: identity.room,
         guildId,
         channelId,
+        participants: listCallParticipants(identity.room),
+        chat: listCallChatMessages(identity.room),
       });
     } catch (err: any) {
       return ack?.({
@@ -338,11 +396,73 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
       if (socket.data.callRoom === room) {
         delete socket.data.callRoom;
       }
+      const removed = removeCallParticipant(room, socket.id);
+      if (removed) {
+        broadcastCallParticipants(room, removed.guildId, removed.channelId);
+      }
       return ack?.({ ok: true, room });
     } catch (err: any) {
       return ack?.({
         ok: false,
         error: err?.message ?? "Falha ao sair da call",
+      });
+    }
+  });
+
+  // Chat exclusivo da chamada: só quem está na room ativa envia e recebe.
+  socket.on("call:chat:send", async (payload: unknown, ack?: Ack) => {
+    const requestedClientId =
+      typeof (payload as { clientMessageId?: unknown } | null)
+        ?.clientMessageId === "string"
+        ? (payload as { clientMessageId: string }).clientMessageId
+        : null;
+    try {
+      const parsed = callChatSendSchema.safeParse(payload);
+      if (!parsed.success) {
+        return ack?.({
+          ok: false,
+          error: parsed.error.issues[0]?.message ?? "Mensagem inválida",
+          clientMessageId: requestedClientId,
+        });
+      }
+      const room = socket.data.callRoom as string | undefined;
+      if (!room) {
+        return ack?.({
+          ok: false,
+          error: "Nenhuma call ativa neste canal",
+          clientMessageId: parsed.data.clientMessageId,
+        });
+      }
+      const participant = findCallParticipantByUser(room, userId);
+      if (!participant) {
+        return ack?.({
+          ok: false,
+          error: "Você não está nesta chamada",
+          clientMessageId: parsed.data.clientMessageId,
+        });
+      }
+      const { message, deduplicated } = appendCallChatMessage(room, {
+        clientMessageId: parsed.data.clientMessageId,
+        userId,
+        displayName: participant.displayName,
+        username: participant.username,
+        color: participant.color,
+        content: parsed.data.content,
+      });
+      if (!deduplicated) {
+        io.to(room).emit("call:chat:message", message);
+      }
+      return ack?.({
+        ok: true,
+        message,
+        deduplicated,
+        clientMessageId: message.clientMessageId,
+      });
+    } catch (err: any) {
+      return ack?.({
+        ok: false,
+        error: err?.message ?? "Falha ao enviar mensagem",
+        clientMessageId: requestedClientId,
       });
     }
   });

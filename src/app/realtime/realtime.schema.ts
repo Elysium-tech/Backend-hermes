@@ -84,6 +84,17 @@ export const callLeaveSchema = z.object({
 
 export type CallLeaveInput = z.infer<typeof callLeaveSchema>;
 
+/** Chat efêmero da chamada: só participantes da room ativa. */
+export const callChatSendSchema = z.object({
+  content: z
+    .string()
+    .min(1, "Conteúdo é obrigatório")
+    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
+  clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+});
+
+export type CallChatSendInput = z.infer<typeof callChatSendSchema>;
+
 export const presenceStatusSchema = z.enum([
   "ONLINE",
   "IDLE",

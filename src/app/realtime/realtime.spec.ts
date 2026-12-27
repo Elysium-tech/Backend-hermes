@@ -7,6 +7,7 @@ vi.mock("../database/prisma", () => ({
     channel: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
     channelMember: {
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
       upsert: vi.fn(),
       create: vi.fn(),
       findMany: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock("../database/prisma", () => ({
     invite: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     message: { create: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
     guild: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+    user: { findUnique: vi.fn(), findMany: vi.fn() },
   },
 }));
 
@@ -45,6 +47,15 @@ import {
   storeLastSignal,
   getLastSignal,
   getIceServers,
+  joinCallParticipant,
+  removeCallParticipant,
+  listCallParticipants,
+  getGuildCallParticipants,
+  listGuildCallParticipantsForUser,
+  appendCallChatMessage,
+  listCallChatMessages,
+  roomForCall as callRoomFor,
+  resetCallRooms,
 } from "./call.service";
 import { env } from "../config";
 import { UnauthorizedError } from "../@types/errors/unauthorized-error";
@@ -462,7 +473,7 @@ describe("MessageDTO com autor", () => {
       content: "hello",
       createdAt: now,
       updatedAt: now,
-      author: { displayName: "Elysium Dev", username: "elysium_dev" },
+      author: { displayName: "Elysium Dev", username: "elysium_dev", nameColor: "#3b82f6" },
     } as any);
     const res = await sendChannelMessage({
       channelId: "ch-1",
@@ -472,9 +483,12 @@ describe("MessageDTO com autor", () => {
     });
     expect(res.message.authorDisplayName).toBe("Elysium Dev");
     expect(res.message.authorUsername).toBe("elysium_dev");
+    expect(res.message.authorColor).toBe("#3b82f6");
     expect(prisma.message.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: { author: { select: { displayName: true, username: true } } },
+        include: {
+          author: { select: { displayName: true, username: true, nameColor: true } },
+        },
       })
     );
   });
@@ -488,15 +502,18 @@ describe("MessageDTO com autor", () => {
       content: id,
       createdAt: new Date("2026-10-10T12:00:00Z"),
       updatedAt: new Date("2026-10-10T12:00:00Z"),
-      author: { displayName: "Elysium Dev", username: "elysium_dev" },
+      author: { displayName: "Elysium Dev", username: "elysium_dev", nameColor: "#3b82f6" },
     });
     vi.mocked(prisma.message.findMany).mockResolvedValue([mk("m1")] as any);
     const res = await listChannelMessages({ channelId: "ch-1", userId: "user-1" });
     expect(res.messages[0].authorDisplayName).toBe("Elysium Dev");
     expect(res.messages[0].authorUsername).toBe("elysium_dev");
+    expect(res.messages[0].authorColor).toBe("#3b82f6");
     expect(prisma.message.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: { author: { select: { displayName: true, username: true } } },
+        include: {
+          author: { select: { displayName: true, username: true, nameColor: true } },
+        },
       })
     );
   });
@@ -518,6 +535,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         user: {
           displayName: "Elysium Dev",
           username: "elysium_dev",
+          nameColor: "#3b82f6",
           status: "ONLINE",
           lastSeenAt: null,
         },
@@ -528,6 +546,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         user: {
           displayName: "Ada",
           username: "ada",
+          nameColor: null,
           status: "OFFLINE",
           lastSeenAt: new Date("2026-11-15T10:00:00.000Z"),
         },
@@ -538,6 +557,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         user: {
           displayName: "Carla",
           username: "carla",
+          nameColor: null,
           status: "ONLINE",
           lastSeenAt: new Date("2026-11-15T09:00:00.000Z"),
         },
@@ -550,6 +570,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         role: "OWNER",
         displayName: "Elysium Dev",
         username: "elysium_dev",
+        color: "#3b82f6",
         status: "OFFLINE",
         lastSeenAt: null,
       },
@@ -558,6 +579,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         role: "MEMBER",
         displayName: "Ada",
         username: "ada",
+        color: null,
         status: "OFFLINE",
         lastSeenAt: null,
       },
@@ -566,6 +588,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         role: "MEMBER",
         displayName: "Carla",
         username: "carla",
+        color: null,
         status: "OFFLINE",
         lastSeenAt: "2026-11-15T09:00:00.000Z",
       },
@@ -578,6 +601,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
             select: {
               displayName: true,
               username: true,
+              nameColor: true,
               status: true,
               lastSeenAt: true,
             },
@@ -900,12 +924,19 @@ describe("call.service (WebRTC signaling)", () => {
 describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
   const guildRow = { id: "g-1", ownerId: "owner-1" };
   const channelRow = { id: "ch-1", guildId: "g-1" };
+  const profileRow = {
+    displayName: "Elysium Dev",
+    username: "elysium_dev",
+    avatarUrl: null,
+    nameColor: "#3b82f6",
+  };
 
-  function capture() {
+  function capture(socketId = "socket-1", userId = "user-1") {
     const handlers: Record<string, Function> = {};
     const emit = vi.fn();
     const socket: any = {
-      data: { user: { id: "user-1" } },
+      id: socketId,
+      data: { user: { id: userId } },
       join: vi.fn().mockResolvedValue(undefined),
       leave: vi.fn().mockResolvedValue(undefined),
       to: vi.fn().mockReturnValue({ emit }),
@@ -913,11 +944,16 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
         handlers[ev] = fn;
       },
     };
-    registerSocketHandlers({} as any, socket);
-    return { handlers, socket, emit };
+    const broadcastEmit = vi.fn();
+    const broadcastOperator: any = { emit: broadcastEmit };
+    broadcastOperator.to = vi.fn().mockReturnValue(broadcastOperator);
+    const io: any = { to: vi.fn().mockReturnValue(broadcastOperator) };
+    registerSocketHandlers(io, socket);
+    return { handlers, socket, emit, io, broadcastEmit, broadcastOperator };
   }
 
   beforeEach(() => {
+    resetCallRooms();
     vi.mocked(prisma.guild.findUnique).mockResolvedValue(guildRow as any);
     vi.mocked(prisma.channel.findUnique).mockResolvedValue(
       channelRow as any
@@ -925,9 +961,10 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
     vi.mocked(prisma.channelMember.findUnique).mockResolvedValue({
       id: "m-1",
     } as any);
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(profileRow as any);
   });
 
-  it("call:join valida participante e entra em call:{guildId}:{channelId}", async () => {
+  it("call:join valida participante, entra na room e devolve roster/chat", async () => {
     const { handlers, socket } = capture();
     const ack = vi.fn();
     await handlers["call:join"](
@@ -935,13 +972,60 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
       ack
     );
     expect(socket.join).toHaveBeenCalledWith("call:g-1:ch-1");
-    expect(ack).toHaveBeenCalledWith({
-      ok: true,
-      room: "call:g-1:ch-1",
+    expect(ack).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: true,
+        room: "call:g-1:ch-1",
+        guildId: "g-1",
+        channelId: "ch-1",
+        chat: [],
+        participants: [
+          expect.objectContaining({
+            userId: "user-1",
+            displayName: "Elysium Dev",
+            username: "elysium_dev",
+            color: "#3b82f6",
+          }),
+        ],
+      })
+    );
+    expect(socket.data.callRoom).toBe("call:g-1:ch-1");
+  });
+
+  it("call:join anuncia roster para a guild e para a room da call", async () => {
+    const { handlers, io, broadcastOperator, broadcastEmit } = capture();
+    await handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
+    expect(io.to).toHaveBeenCalledWith("guild:g-1");
+    expect(broadcastOperator.to).toHaveBeenCalledWith("call:g-1:ch-1");
+    expect(broadcastEmit).toHaveBeenCalledWith("call:participants", {
       guildId: "g-1",
       channelId: "ch-1",
+      participants: [
+        expect.objectContaining({ userId: "user-1" }),
+      ],
     });
-    expect(socket.data.callRoom).toBe("call:g-1:ch-1");
+  });
+
+  it("call:join de segundo participante devolve os dois no roster", async () => {
+    const first = capture("socket-1", "user-1");
+    await first.handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
+    const second = capture("socket-2", "user-2");
+    const ack = vi.fn();
+    await second.handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-2" },
+      ack
+    );
+    const body = ack.mock.calls[0][0];
+    expect(body.participants.map((p: any) => p.userId).sort()).toEqual([
+      "user-1",
+      "user-2",
+    ]);
   });
 
   it("call:join de não-membro responde ok:false e não entra na room", async () => {
@@ -1027,12 +1111,37 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
     expect(ack.mock.calls[0][0].ok).toBe(false);
   });
 
-  it("call:leave sai da room e responde ok", async () => {
-    const { handlers, socket } = capture();
+  it("call:leave sai da room, remove participante e responde ok", async () => {
+    const { handlers, socket, broadcastEmit } = capture();
+    await handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
     const ack = vi.fn();
     await handlers["call:leave"]({ room: "call:g-1:ch-1" }, ack);
     expect(socket.leave).toHaveBeenCalledWith("call:g-1:ch-1");
     expect(ack).toHaveBeenCalledWith({ ok: true, room: "call:g-1:ch-1" });
+    expect(broadcastEmit).toHaveBeenLastCalledWith("call:participants", {
+      guildId: "g-1",
+      channelId: "ch-1",
+      participants: [],
+    });
+    expect(listCallParticipants("call:g-1:ch-1")).toEqual([]);
+  });
+
+  it("disconnect remove participant da call e anuncia saída", async () => {
+    const { handlers, broadcastEmit } = capture();
+    await handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
+    handlers["disconnect"]();
+    expect(listCallParticipants("call:g-1:ch-1")).toEqual([]);
+    expect(broadcastEmit).toHaveBeenLastCalledWith("call:participants", {
+      guildId: "g-1",
+      channelId: "ch-1",
+      participants: [],
+    });
   });
 
   it("call:leave com payload inválido responde ok:false", async () => {
@@ -1041,5 +1150,184 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
     await handlers["call:leave"]({}, ack);
     expect(socket.leave).not.toHaveBeenCalled();
     expect(ack.mock.calls[0][0].ok).toBe(false);
+  });
+
+  it("call:chat:send publica na room e confirma com clientMessageId", async () => {
+    const { handlers, io, broadcastEmit } = capture();
+    await handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
+    const ack = vi.fn();
+    await handlers["call:chat:send"](
+      { content: "oi pessoal", clientMessageId: "chat-1" },
+      ack
+    );
+    expect(ack).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: true,
+        deduplicated: false,
+        clientMessageId: "chat-1",
+        message: expect.objectContaining({
+          content: "oi pessoal",
+          userId: "user-1",
+          displayName: "Elysium Dev",
+          color: "#3b82f6",
+        }),
+      })
+    );
+    expect(io.to).toHaveBeenCalledWith("call:g-1:ch-1");
+    expect(broadcastEmit).toHaveBeenCalledWith(
+      "call:chat:message",
+      expect.objectContaining({ content: "oi pessoal", userId: "user-1" })
+    );
+  });
+
+  it("call:chat:send deduplica clientMessageId repetido", async () => {
+    const { handlers, broadcastEmit } = capture();
+    await handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
+    await handlers["call:chat:send"](
+      { content: "oi", clientMessageId: "chat-1" },
+      vi.fn()
+    );
+    broadcastEmit.mockClear();
+    const ack = vi.fn();
+    await handlers["call:chat:send"](
+      { content: "oi", clientMessageId: "chat-1" },
+      ack
+    );
+    expect(ack.mock.calls[0][0].deduplicated).toBe(true);
+    expect(broadcastEmit).not.toHaveBeenCalled();
+  });
+
+  it("call:chat:send exige estar na call ativa", async () => {
+    const { handlers } = capture();
+    const ack = vi.fn();
+    await handlers["call:chat:send"](
+      { content: "oi", clientMessageId: "chat-1" },
+      ack
+    );
+    expect(ack.mock.calls[0][0]).toMatchObject({
+      ok: false,
+      clientMessageId: "chat-1",
+    });
+  });
+});
+
+describe("call.service (participantes e chat em memória)", () => {
+  beforeEach(() => {
+    resetCallRooms();
+  });
+
+  it("joinCallParticipant registra e deduplica por userId", () => {
+    joinCallParticipant({
+      room: callRoomFor("g-1", "ch-1"),
+      guildId: "g-1",
+      channelId: "ch-1",
+      userId: "user-1",
+      socketId: "socket-1",
+      displayName: "Ada",
+      username: "ada",
+    });
+    joinCallParticipant({
+      room: callRoomFor("g-1", "ch-1"),
+      guildId: "g-1",
+      channelId: "ch-1",
+      userId: "user-1",
+      socketId: "socket-2",
+      displayName: "Ada",
+      username: "ada",
+    });
+    expect(listCallParticipants("call:g-1:ch-1")).toHaveLength(1);
+  });
+
+  it("removeCallParticipant devolve guild/channel e participantes restantes", () => {
+    const room = callRoomFor("g-1", "ch-1");
+    joinCallParticipant({
+      room,
+      guildId: "g-1",
+      channelId: "ch-1",
+      userId: "user-1",
+      socketId: "socket-1",
+      displayName: "Ada",
+      username: "ada",
+    });
+    joinCallParticipant({
+      room,
+      guildId: "g-1",
+      channelId: "ch-1",
+      userId: "user-2",
+      socketId: "socket-2",
+      displayName: "Carla",
+      username: "carla",
+    });
+    const removed = removeCallParticipant(room, "socket-1");
+    expect(removed?.guildId).toBe("g-1");
+    expect(removed?.channelId).toBe("ch-1");
+    expect(removed?.participants.map((p) => p.userId)).toEqual(["user-2"]);
+  });
+
+  it("getGuildCallParticipants agrupa por canal", () => {
+    joinCallParticipant({
+      room: callRoomFor("g-1", "ch-1"),
+      guildId: "g-1",
+      channelId: "ch-1",
+      userId: "user-1",
+      socketId: "socket-1",
+      displayName: "Ada",
+      username: "ada",
+    });
+    const map = getGuildCallParticipants("g-1");
+    expect(map["ch-1"].map((p) => p.userId)).toEqual(["user-1"]);
+  });
+
+  it("listGuildCallParticipantsForUser exige owner ou membro da guild", async () => {
+    vi.mocked(prisma.guild.findUnique).mockResolvedValue({
+      id: "g-1",
+      ownerId: "owner-1",
+    } as any);
+    vi.mocked(prisma.channelMember.findFirst).mockResolvedValue(null);
+    await expect(
+      listGuildCallParticipantsForUser("g-1", "intruso")
+    ).rejects.toThrow(ForbiddenError);
+
+    vi.mocked(prisma.channelMember.findFirst).mockResolvedValue({
+      id: "m-1",
+    } as any);
+    const res = await listGuildCallParticipantsForUser("g-1", "user-1");
+    expect(res.channels).toEqual({});
+  });
+
+  it("appendCallChatMessage guarda histórico e deduplica por clientMessageId", () => {
+    const room = callRoomFor("g-1", "ch-1");
+    joinCallParticipant({
+      room,
+      guildId: "g-1",
+      channelId: "ch-1",
+      userId: "user-1",
+      socketId: "socket-1",
+      displayName: "Ada",
+      username: "ada",
+    });
+    const first = appendCallChatMessage(room, {
+      clientMessageId: "c-1",
+      userId: "user-1",
+      displayName: "Ada",
+      username: "ada",
+      content: "hello",
+    });
+    expect(first.deduplicated).toBe(false);
+    const second = appendCallChatMessage(room, {
+      clientMessageId: "c-1",
+      userId: "user-1",
+      displayName: "Ada",
+      username: "ada",
+      content: "hello",
+    });
+    expect(second.deduplicated).toBe(true);
+    expect(listCallChatMessages(room)).toHaveLength(1);
   });
 });

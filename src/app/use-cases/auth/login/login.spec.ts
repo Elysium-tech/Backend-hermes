@@ -47,6 +47,7 @@ describe("loginUseCase", () => {
     displayName: "Elysium Dev",
     passwordHash: "hashed_pass",
     avatarUrl: null,
+    nameColor: "#3b82f6",
     status: "OFFLINE",
     createdAt: new Date(),
   };
@@ -67,6 +68,7 @@ describe("loginUseCase", () => {
     const result = await loginUseCase(input, "vitest-agent", "127.0.0.1");
 
     expect(result.user.status).toBe("ONLINE");
+    expect(result.user.nameColor).toBe("#3b82f6");
     expect(result.token).toBe("mocked_jwt_token");
     expect(prisma.session.create).toHaveBeenCalledOnce();
     expect(prisma.user.update).toHaveBeenCalledWith({

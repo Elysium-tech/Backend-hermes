@@ -16,6 +16,11 @@ export const updateProfileSchema = z.object({
     .url("URL do avatar inválida")
     .optional()
     .nullable(),
+  nameColor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, "Cor inválida (use #RRGGBB)")
+    .optional()
+    .nullable(),
   status: z
     .enum(["ONLINE", "OFFLINE", "IDLE", "DO_NOT_DISTURB"], {
       message: "Status inválido",

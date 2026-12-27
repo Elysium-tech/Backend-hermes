@@ -24,7 +24,7 @@ export function toMessageDTO(message: {
   content: string;
   createdAt: Date;
   updatedAt: Date;
-  author?: { displayName: string; username: string } | null;
+  author?: { displayName: string; username: string; nameColor?: string | null } | null;
 }) {
   return {
     id: message.id,
@@ -36,6 +36,7 @@ export function toMessageDTO(message: {
     updatedAt: message.updatedAt.toISOString(),
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
+    authorColor: message.author?.nameColor ?? null,
   };
 }
 
@@ -78,7 +79,7 @@ export async function sendChannelMessage(input: {
         clientMessageId: input.clientMessageId,
       },
       include: {
-        author: { select: { displayName: true, username: true } },
+        author: { select: { displayName: true, username: true, nameColor: true } },
       },
     });
     return { message: toMessageDTO(created), deduplicated: false };
@@ -90,7 +91,7 @@ export async function sendChannelMessage(input: {
       const existing = await prisma.message.findUnique({
         where: { clientMessageId: input.clientMessageId },
         include: {
-          author: { select: { displayName: true, username: true } },
+          author: { select: { displayName: true, username: true, nameColor: true } },
         },
       });
       if (existing) {
@@ -130,7 +131,7 @@ export async function listChannelMessages(input: {
     orderBy: { createdAt: "desc" },
     take: limit + 1,
     include: {
-      author: { select: { displayName: true, username: true } },
+      author: { select: { displayName: true, username: true, nameColor: true } },
     },
   });
 
@@ -253,6 +254,7 @@ export interface ChannelMemberDTO {
   role: string;
   displayName: string;
   username: string;
+  color: string | null;
   status: PresenceStatus;
   lastSeenAt: string | null;
 }
@@ -270,6 +272,7 @@ export async function listChannelMembers(
         select: {
           displayName: true,
           username: true,
+          nameColor: true,
           status: true,
           lastSeenAt: true,
         },
@@ -290,6 +293,7 @@ export async function listChannelMembers(
         role: m.role,
         displayName: m.user?.displayName ?? "",
         username: m.user?.username ?? "",
+        color: m.user?.nameColor ?? null,
         status: snapshot.status,
         lastSeenAt: snapshot.lastSeenAt,
       };

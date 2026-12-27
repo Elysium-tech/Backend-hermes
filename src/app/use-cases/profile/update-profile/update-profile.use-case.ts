@@ -15,6 +15,7 @@ export async function updateProfileUseCase(userId: string, input: UpdateProfileI
       ...(input.displayName !== undefined && { displayName: input.displayName }),
       ...(input.bio !== undefined && { bio: input.bio }),
       ...(input.avatarUrl !== undefined && { avatarUrl: input.avatarUrl }),
+      ...(input.nameColor !== undefined && { nameColor: input.nameColor }),
       ...(input.status !== undefined && { status: input.status }),
     },
     select: {
@@ -23,6 +24,7 @@ export async function updateProfileUseCase(userId: string, input: UpdateProfileI
       username: true,
       displayName: true,
       avatarUrl: true,
+      nameColor: true,
       bio: true,
       status: true,
       createdAt: true,

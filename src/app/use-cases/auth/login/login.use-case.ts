@@ -52,6 +52,7 @@ export async function loginUseCase(input: LoginInput, userAgent?: string, ipAddr
       username: user.username,
       displayName: user.displayName,
       avatarUrl: user.avatarUrl,
+      nameColor: user.nameColor ?? null,
       status: "ONLINE",
       createdAt: user.createdAt,
     },

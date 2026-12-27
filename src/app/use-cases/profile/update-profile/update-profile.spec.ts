@@ -11,6 +11,7 @@ vi.mock("../../../database/prisma", () => ({
 
 import { prisma } from "../../../database/prisma";
 import { updateProfileUseCase } from "./update-profile.use-case";
+import { updateProfileSchema } from "./update-profile.schema";
 import { NotFoundError } from "../../../@types/errors/not-found-error";
 
 describe("updateProfileUseCase", () => {
@@ -55,6 +56,32 @@ describe("updateProfileUseCase", () => {
       }),
       select: expect.any(Object),
     });
+  });
+
+  it("should persist custom nameColor and allow clearing it", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue(existingUser as any);
+    vi.mocked(prisma.user.update).mockResolvedValue({
+      ...existingUser,
+      nameColor: "#3b82f6",
+    } as any);
+
+    const result = await updateProfileUseCase("user-123", {
+      nameColor: "#3b82f6",
+    });
+
+    expect(result.nameColor).toBe("#3b82f6");
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { nameColor: "#3b82f6" },
+      })
+    );
+  });
+
+  it("rejects invalid nameColor format", () => {
+    expect(updateProfileSchema.safeParse({ nameColor: "blue" }).success).toBe(false);
+    expect(updateProfileSchema.safeParse({ nameColor: "#fff" }).success).toBe(false);
+    expect(updateProfileSchema.safeParse({ nameColor: null }).success).toBe(true);
+    expect(updateProfileSchema.safeParse({ nameColor: "#AABBCC" }).success).toBe(true);
   });
 
   it("should throw NotFoundError if user does not exist", async () => {

@@ -50,6 +50,7 @@ describe("registerUseCase", () => {
       displayName: input.displayName,
       passwordHash: "hashed_password",
       avatarUrl: null,
+      nameColor: null,
       bio: null,
       status: "ONLINE",
       createdAt: new Date(),

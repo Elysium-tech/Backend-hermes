@@ -10,6 +10,7 @@ export async function meUseCase(userId: string) {
       username: true,
       displayName: true,
       avatarUrl: true,
+      nameColor: true,
       bio: true,
       status: true,
       createdAt: true,
