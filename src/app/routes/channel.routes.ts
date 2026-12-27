@@ -7,14 +7,18 @@ import {
   createChannelSchema,
   historyQuerySchema,
   postMessageBodySchema,
+  updateChannelSchema,
 } from "../realtime/realtime.schema";
 import {
   addChannelMember,
   createChannel,
+  deleteChannel,
   listChannelMembers,
   listChannelMessages,
   sendChannelMessage,
+  updateChannel,
 } from "../realtime/realtime.service";
+import { emitToGuild } from "../realtime/socket";
 
 export const channelRoutes = Router();
 
@@ -137,6 +141,56 @@ channelRoutes.post(
             status
           )
         );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.patch(
+  "/:id",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = updateChannelSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new SchemaValidationError(
+          parsed.error.issues[0]?.message || "Dados inválidos"
+        );
+      }
+      const updated = await updateChannel(
+        req.user!.id,
+        req.params.id as string,
+        parsed.data
+      );
+      emitToGuild(updated.guildId, "channel:updated", {
+        id: updated.id,
+        guildId: updated.guildId,
+        name: updated.name,
+        topic: updated.topic,
+      });
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(updated, "Canal atualizado"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.delete(
+  "/:id",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = await deleteChannel(req.user!.id, req.params.id as string);
+      emitToGuild(result.guildId, "channel:deleted", {
+        id: result.id,
+        guildId: result.guildId,
+      });
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(result, "Canal apagado"));
     } catch (err) {
       next(err);
     }

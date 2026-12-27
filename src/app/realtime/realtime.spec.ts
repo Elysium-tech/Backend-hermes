@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 vi.mock("../database/prisma", () => ({
   prisma: {
     session: { findUnique: vi.fn(), delete: vi.fn() },
-    channel: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+    channel: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     channelMember: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -16,7 +16,7 @@ vi.mock("../database/prisma", () => ({
     },
     invite: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     message: { create: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
-    guild: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+    guild: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn() },
     user: { findUnique: vi.fn(), findMany: vi.fn() },
   },
 }));
@@ -33,6 +33,10 @@ import {
   listChannelMessages,
   listChannelMembers,
   listGuildsForUser,
+  updateGuild,
+  deleteGuild,
+  updateChannel,
+  deleteChannel,
   createChannel,
   addChannelMember,
   createInvite,
@@ -570,6 +574,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         role: "OWNER",
         displayName: "Elysium Dev",
         username: "elysium_dev",
+        avatarUrl: null,
         color: "#3b82f6",
         status: "OFFLINE",
         lastSeenAt: null,
@@ -579,6 +584,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         role: "MEMBER",
         displayName: "Ada",
         username: "ada",
+        avatarUrl: null,
         color: null,
         status: "OFFLINE",
         lastSeenAt: null,
@@ -588,6 +594,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         role: "MEMBER",
         displayName: "Carla",
         username: "carla",
+        avatarUrl: null,
         color: null,
         status: "OFFLINE",
         lastSeenAt: "2026-11-15T09:00:00.000Z",
@@ -601,6 +608,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
             select: {
               displayName: true,
               username: true,
+              avatarUrl: true,
               nameColor: true,
               status: true,
               lastSeenAt: true,
@@ -1329,5 +1337,55 @@ describe("call.service (participantes e chat em memória)", () => {
     });
     expect(second.deduplicated).toBe(true);
     expect(listCallChatMessages(room)).toHaveLength(1);
+  });
+});
+
+describe("updateGuild / deleteGuild / updateChannel / deleteChannel", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("updateGuild: owner atualiza nome e descrição", async () => {
+    vi.mocked(prisma.guild.findUnique).mockResolvedValue({ id: "g-1", ownerId: "u-1" } as any);
+    vi.mocked(prisma.guild.update).mockResolvedValue({
+      id: "g-1",
+      name: "Novo Nome",
+      description: "Desc",
+    } as any);
+    const res = await updateGuild("u-1", "g-1", { name: "Novo Nome", description: "Desc" });
+    expect(res.name).toBe("Novo Nome");
+  });
+
+  it("updateGuild: não-owner recebe ForbiddenError", async () => {
+    vi.mocked(prisma.guild.findUnique).mockResolvedValue({ id: "g-1", ownerId: "u-other" } as any);
+    await expect(updateGuild("u-1", "g-1", { name: "X" })).rejects.toThrow(ForbiddenError);
+  });
+
+  it("deleteGuild: owner apaga servidor", async () => {
+    vi.mocked(prisma.guild.findUnique).mockResolvedValue({ id: "g-1", ownerId: "u-1" } as any);
+    vi.mocked(prisma.guild.delete).mockResolvedValue({ id: "g-1" } as any);
+    const res = await deleteGuild("u-1", "g-1");
+    expect(res).toEqual({ id: "g-1" });
+  });
+
+  it("updateChannel: owner do servidor atualiza canal", async () => {
+    vi.mocked(prisma.channel.findUnique).mockResolvedValue({
+      id: "ch-1",
+      guildId: "g-1",
+      guild: { ownerId: "u-1" },
+    } as any);
+    vi.mocked(prisma.channel.update).mockResolvedValue({
+      id: "ch-1",
+      guildId: "g-1",
+      name: "anuncios",
+      topic: "Avisos",
+    } as any);
+    const res = await updateChannel("u-1", "ch-1", { name: "anuncios", topic: "Avisos" });
+    expect(res.name).toBe("anuncios");
+  });
+
+  it("deleteChannel: canal inexistente lança NotFoundError", async () => {
+    vi.mocked(prisma.channel.findUnique).mockResolvedValue(null);
+    await expect(deleteChannel("u-1", "ch-missing")).rejects.toThrow(NotFoundError);
   });
 });
