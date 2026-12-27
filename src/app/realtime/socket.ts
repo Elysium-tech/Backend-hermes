@@ -480,6 +480,12 @@ async function setupRedisAdapter(io: Server): Promise<void> {
   logger.info("Socket.IO com Redis adapter (multi-instância)");
 }
 
+let activeIO: Server | null = null;
+
+export function emitToGuild(guildId: string, event: string, payload: unknown): void {
+  activeIO?.to(`guild:${guildId}`).emit(event, payload);
+}
+
 export function createRealtimeServer(app: Express): {
   httpServer: HttpServer;
   io: Server;
@@ -489,6 +495,7 @@ export function createRealtimeServer(app: Express): {
     cors: { origin: env.FRONTEND_URL, credentials: true },
     transports: ["websocket"],
   });
+  activeIO = io;
 
   io.use(async (socket, next) => {
     try {
