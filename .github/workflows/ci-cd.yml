@@ -19,7 +19,7 @@ jobs:
       - run: npm test
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/test
-          JWT_SECRET: test-secret-for-ci
+          JWT_SECRET: test-secret-for-ci-must-be-at-least-32-chars-long
       - run: npm run build
 
   deploy:
