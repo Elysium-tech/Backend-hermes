@@ -17,6 +17,9 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npx prisma generate
       - run: npm test
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+          JWT_SECRET: test-secret-for-ci
       - run: npm run build
 
   deploy:
