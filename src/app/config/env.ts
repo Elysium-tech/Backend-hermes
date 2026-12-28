@@ -45,6 +45,8 @@ const envSchema = z.object({
   // Pepper do hash do código. Se ausente, usa JWT_SECRET.
   OTP_SECRET: z.string().min(16).optional(),
 
+  MEDIA_UPLOAD_DIR: z.string().default("uploads"),
+
   // WebRTC signaling (chamadas)
   STUN_URL: z.string().default("stun:stun.l.google.com:19302"),
   TURN_URL: z.string().optional(),

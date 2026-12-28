@@ -1,0 +1,4 @@
+ALTER TABLE "Message"
+ADD COLUMN "kind" TEXT NOT NULL DEFAULT 'TEXT',
+ADD COLUMN "audioUrl" TEXT,
+ADD COLUMN "audioDurationMs" INTEGER;

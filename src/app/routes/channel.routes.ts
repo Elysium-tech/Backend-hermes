@@ -130,6 +130,7 @@ channelRoutes.post(
         authorId: req.user!.id,
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
+        audio: parsed.data.audio,
       });
       const status = deduplicated ? 200 : 201;
       return res

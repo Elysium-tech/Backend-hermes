@@ -7,6 +7,7 @@ import { NotFoundError } from "../@types/errors/not-found-error";
 import { presence } from "./presence.service";
 import type {
   AddMemberInput,
+  AudioAttachmentInput,
   CreateChannelInput,
   CreateGuildInput,
   PresenceStatus,
@@ -24,6 +25,9 @@ export function toMessageDTO(message: {
   authorId: string;
   clientMessageId: string;
   content: string;
+  kind?: string | null;
+  audioUrl?: string | null;
+  audioDurationMs?: number | null;
   createdAt: Date;
   updatedAt: Date;
   author?: {
@@ -33,12 +37,16 @@ export function toMessageDTO(message: {
     nameColor?: string | null;
   } | null;
 }) {
+  const audioUrl = message.audioUrl ?? null;
   return {
     id: message.id,
     channelId: message.channelId,
     authorId: message.authorId,
     clientMessageId: message.clientMessageId,
     content: message.content,
+    kind: message.kind ?? (audioUrl ? "AUDIO" : "TEXT"),
+    audioUrl,
+    audioDurationMs: message.audioDurationMs ?? null,
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
     authorDisplayName: message.author?.displayName ?? null,
@@ -75,6 +83,7 @@ export async function sendChannelMessage(input: {
   authorId: string;
   content: string;
   clientMessageId: string;
+  audio?: AudioAttachmentInput;
 }): Promise<{ message: MessageDTO; deduplicated: boolean }> {
   await assertChannelMembership(input.channelId, input.authorId);
 
@@ -83,8 +92,11 @@ export async function sendChannelMessage(input: {
       data: {
         channelId: input.channelId,
         authorId: input.authorId,
-        content: input.content,
+        content: input.audio ? input.content.trim() : input.content,
         clientMessageId: input.clientMessageId,
+        kind: input.audio ? "AUDIO" : "TEXT",
+        audioUrl: input.audio?.url ?? null,
+        audioDurationMs: input.audio?.durationMs ?? null,
       },
       include: {
         author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },

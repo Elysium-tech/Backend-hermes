@@ -214,6 +214,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         authorId: userId,
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
+        audio: parsed.data.audio,
       });
       if (!deduplicated) {
         io.to(roomForChannel(parsed.data.channelId)).emit("message:new", message);
@@ -448,6 +449,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         username: participant.username,
         color: participant.color,
         content: parsed.data.content,
+        audio: parsed.data.audio,
       });
       if (!deduplicated) {
         io.to(room).emit("call:chat:message", message);
