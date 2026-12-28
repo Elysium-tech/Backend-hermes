@@ -142,18 +142,20 @@ O servidor estará rodando em: `http://localhost:3000`
 ## 🐳 Subir o ambiente com Docker (atalho — SQLite)
 
 ```bash
-# Sobe o backend (build + SQLite em volume persistente)
+# Rede compartilhada com o frontend (uma vez)
+docker network create elysium 2>/dev/null || true
+
+# Sobe o backend (build + migrations no boot)
 docker compose up --build -d
 
 # Ver logs
 docker compose logs -f backend
 
-# Parar (mantém o banco no volume sqlite-data)
+# Parar
 docker compose down
-
-# Parar e apagar o banco
-docker compose down -v
 ```
+
+> Deploy em produção/CI/CD: veja [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 O servidor estará rodando em: `http://localhost:3000`
 

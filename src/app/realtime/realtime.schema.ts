@@ -1,24 +1,61 @@
 import { z } from "zod";
 
-export const sendMessageSchema = z.object({
-  channelId: z.string().min(1, "channelId é obrigatório"),
+const AUDIO_URL_PATTERN =
+  /^\/media\/audio\/[a-f0-9-]{36}\.(webm|ogg|m4a|mp3|wav)$/;
+
+export const audioAttachmentSchema = z.object({
+  url: z
+    .string()
+    .regex(AUDIO_URL_PATTERN, "Referência de áudio inválida"),
+  durationMs: z.coerce
+    .number()
+    .int("Duração inválida")
+    .min(1, "Duração inválida")
+    .max(600_000, "Áudio deve ter no máximo 10 minutos"),
+  mimeType: z.string().max(100).optional(),
+});
+
+export type AudioAttachmentInput = z.infer<typeof audioAttachmentSchema>;
+
+function refineTextOrAudio(
+  data: { content: string; audio?: AudioAttachmentInput },
+  ctx: z.RefinementCtx
+) {
+  const hasText = data.content.trim().length > 0;
+  if (!hasText && !data.audio) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Conteúdo ou áudio é obrigatório",
+      path: ["content"],
+    });
+  }
+}
+
+const messageContentFields = {
   content: z
     .string()
-    .min(1, "Conteúdo é obrigatório")
-    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
-  clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
-});
+    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres")
+    .default(""),
+  audio: audioAttachmentSchema.optional(),
+};
+
+export const sendMessageSchema = z
+  .object({
+    channelId: z.string().min(1, "channelId é obrigatório"),
+    clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    ...messageContentFields,
+  })
+  .superRefine(refineTextOrAudio);
 
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 
 /** Corpo do POST /channels/:id/messages — mesma validação do socket, channelId vem da URL. */
-export const postMessageBodySchema = z.object({
-  content: z
-    .string()
-    .min(1, "Conteúdo é obrigatório")
-    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
-  clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
-});
+export const postMessageBodySchema = z
+  .object({
+    clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    ...messageContentFields,
+  })
+  .superRefine(refineTextOrAudio);
 
 export type PostMessageBody = z.infer<typeof postMessageBodySchema>;
 
@@ -99,13 +136,12 @@ export const callLeaveSchema = z.object({
 export type CallLeaveInput = z.infer<typeof callLeaveSchema>;
 
 /** Chat efêmero da chamada: só participantes da room ativa. */
-export const callChatSendSchema = z.object({
-  content: z
-    .string()
-    .min(1, "Conteúdo é obrigatório")
-    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
-  clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
-});
+export const callChatSendSchema = z
+  .object({
+    clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    ...messageContentFields,
+  })
+  .superRefine(refineTextOrAudio);
 
 export type CallChatSendInput = z.infer<typeof callChatSendSchema>;
 

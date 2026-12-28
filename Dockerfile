@@ -38,6 +38,9 @@ COPY --from=builder /app/dist ./dist
 
 EXPOSE 3000
 
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:3000/rtc/ice || exit 1
+
 # Boot via migrations versionadas (Silex é dono de prisma/schema.prisma).
 # Requer `prisma/migrations/*` geradas via `prisma migrate dev`.
 # NÃO usar `db push` em produção: sem histórico/auditoria e com risco de drift.

@@ -36,6 +36,9 @@ export interface CallChatMessage {
   username: string;
   color: string | null;
   content: string;
+  kind: "TEXT" | "AUDIO";
+  audioUrl: string | null;
+  audioDurationMs: number | null;
   createdAt: string;
 }
 
@@ -254,6 +257,7 @@ export function appendCallChatMessage(
     username: string;
     color?: string | null;
     content: string;
+    audio?: { url: string; durationMs: number };
   }
 ): { message: CallChatMessage; deduplicated: boolean } {
   const state = callRooms.get(room);
@@ -273,7 +277,10 @@ export function appendCallChatMessage(
     displayName: input.displayName,
     username: input.username,
     color: input.color ?? null,
-    content: input.content,
+    content: input.audio ? input.content.trim() : input.content,
+    kind: input.audio ? "AUDIO" : "TEXT",
+    audioUrl: input.audio?.url ?? null,
+    audioDurationMs: input.audio?.durationMs ?? null,
     createdAt: new Date().toISOString(),
   };
   state.chat.push(message);
