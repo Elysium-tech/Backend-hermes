@@ -8,5 +8,8 @@ coverage/
 *.db
 *.db-journal
 
+# Uploads locais (mensagens de áudio)
+uploads/
+
 # TypeScript
 *.tsbuildinfo
