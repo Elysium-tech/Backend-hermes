@@ -4,12 +4,30 @@ import { prisma } from "../database/prisma";
 import { ApiError } from "../@types/api/api-error";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
 import { NotFoundError } from "../@types/errors/not-found-error";
+import { ValidationError } from "../@types/errors/validation-error";
 import { presence } from "./presence.service";
+import {
+  PERMISSIONS,
+  assertGuildMembership,
+  assertGuildPermission,
+  canManageRole,
+  hasPermission,
+  normalizeRole,
+  permissionsForRole,
+  resolveGuildRole,
+  roleRank,
+  type GuildRole,
+} from "../permissions";
+import { emitGuildEvent, emitUserEvent, removeUserFromGuildRoom } from "./events";
 import type {
   AddMemberInput,
   CreateChannelInput,
   CreateGuildInput,
   PresenceStatus,
+  TransferOwnershipInput,
+  UpdateChannelInput,
+  UpdateGuildInput,
+  UpdateMemberRoleInput,
 } from "./realtime.schema";
 
 export interface AuthContext {
@@ -147,10 +165,11 @@ export async function listChannelMessages(input: {
 }
 
 export async function listGuildsForUser(userId: string) {
-  return prisma.guild.findMany({
+  const guilds = await prisma.guild.findMany({
     where: {
       OR: [
         { ownerId: userId },
+        { members: { some: { userId } } },
         { channels: { some: { members: { some: { userId } } } } },
       ],
     },
@@ -168,45 +187,88 @@ export async function listGuildsForUser(userId: string) {
     },
     orderBy: { createdAt: "asc" },
   });
+
+  if (guilds.length === 0) return [];
+
+  const memberships = await prisma.guildMember.findMany({
+    where: { userId, guildId: { in: guilds.map((g) => g.id) } },
+    select: { guildId: true, role: true },
+  });
+  const roleByGuild = new Map<string, GuildRole>(
+    memberships.map((m) => [m.guildId, normalizeRole(m.role)])
+  );
+
+  // Fallback legado: quem ainda só tem ChannelMember recebe o maior papel dos canais.
+  const missingIds = guilds
+    .filter((g) => g.ownerId !== userId && !roleByGuild.has(g.id))
+    .map((g) => g.id);
+  if (missingIds.length > 0) {
+    const legacyRows = await prisma.channelMember.findMany({
+      where: { userId, channel: { guildId: { in: missingIds } } },
+      select: { role: true, channel: { select: { guildId: true } } },
+    });
+    for (const row of legacyRows) {
+      const guildId = row.channel.guildId;
+      const raw = normalizeRole(row.role);
+      const role: GuildRole = raw === "OWNER" ? "ADMIN" : raw;
+      const current = roleByGuild.get(guildId);
+      if (!current || roleRank(role) > roleRank(current)) {
+        roleByGuild.set(guildId, role);
+      }
+    }
+  }
+
+  return guilds.map((guild) => {
+    const role: GuildRole =
+      guild.ownerId === userId
+        ? "OWNER"
+        : (roleByGuild.get(guild.id) ?? "MEMBER");
+    return {
+      ...guild,
+      role,
+      permissions: permissionsForRole(role),
+    };
+  });
 }
 
 export async function createGuild(
   ownerId: string,
   input: CreateGuildInput
 ) {
-  const guild = await prisma.guild.create({
-    data: {
-      name: input.name,
-      description: input.description,
-      ownerId,
-    },
+  return prisma.$transaction(async (tx) => {
+    const guild = await tx.guild.create({
+      data: {
+        name: input.name,
+        description: input.description,
+        ownerId,
+      },
+    });
+    const channel = await tx.channel.create({
+      data: {
+        guildId: guild.id,
+        name: "geral",
+        topic: "Canal geral",
+      },
+    });
+    await tx.guildMember.create({
+      data: { guildId: guild.id, userId: ownerId, role: "OWNER" },
+    });
+    await tx.channelMember.create({
+      data: { channelId: channel.id, userId: ownerId, role: "OWNER" },
+    });
+    return { guild, defaultChannel: channel };
   });
-  const channel = await prisma.channel.create({
-    data: {
-      guildId: guild.id,
-      name: "geral",
-      topic: "Canal geral",
-    },
-  });
-  await prisma.channelMember.create({
-    data: { channelId: channel.id, userId: ownerId, role: "OWNER" },
-  });
-  return { guild, defaultChannel: channel };
 }
 
 export async function createChannel(
   requesterId: string,
   input: CreateChannelInput
 ) {
-  const guild = await prisma.guild.findUnique({
-    where: { id: input.guildId },
-  });
-  if (!guild) {
-    throw new NotFoundError("Servidor não encontrado");
-  }
-  if (guild.ownerId !== requesterId) {
-    throw new ForbiddenError("Apenas o dono pode criar canais");
-  }
+  const { role } = await assertGuildPermission(
+    input.guildId,
+    requesterId,
+    PERMISSIONS.CHANNEL_CREATE
+  );
   const channel = await prisma.channel.create({
     data: {
       guildId: input.guildId,
@@ -219,7 +281,7 @@ export async function createChannel(
     where: {
       channelId_userId: { channelId: channel.id, userId: requesterId },
     },
-    create: { channelId: channel.id, userId: requesterId, role: "OWNER" },
+    create: { channelId: channel.id, userId: requesterId, role },
     update: {},
   });
   return channel;
@@ -232,26 +294,68 @@ export async function addChannelMember(
 ) {
   const channel = await prisma.channel.findUnique({
     where: { id: channelId },
-    include: { guild: true },
+    select: { id: true, guildId: true },
   });
   if (!channel) {
     throw new NotFoundError("Canal não encontrado");
   }
-  if (channel.guild.ownerId !== requesterId) {
-    throw new ForbiddenError("Apenas o dono pode adicionar membros");
+
+  const { role: actorRole } = await assertGuildPermission(
+    channel.guildId,
+    requesterId,
+    PERMISSIONS.MEMBER_ADD
+  );
+
+  const desiredRole = normalizeRole(input.role);
+  if (desiredRole === "OWNER") {
+    throw new ForbiddenError(
+      "O papel OWNER só é definido pela transferência de propriedade"
+    );
   }
-  return prisma.channelMember.upsert({
-    where: {
-      channelId_userId: { channelId, userId: input.userId },
-    },
-    create: { channelId, userId: input.userId, role: input.role },
-    update: { role: input.role },
+  if (roleRank(desiredRole) > roleRank(actorRole)) {
+    throw new ForbiddenError("Não é possível atribuir um papel acima do seu");
+  }
+
+  const targetUser = await prisma.user.findUnique({
+    where: { id: input.userId },
+    select: { id: true },
+  });
+  if (!targetUser) {
+    throw new NotFoundError("Usuário não encontrado");
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.guildMember.findUnique({
+      where: { guildId_userId: { guildId: channel.guildId, userId: input.userId } },
+      select: { role: true },
+    });
+    let guildRole: GuildRole;
+    if (existing) {
+      guildRole = normalizeRole(existing.role);
+    } else {
+      await tx.guildMember.create({
+        data: {
+          guildId: channel.guildId,
+          userId: input.userId,
+          role: desiredRole,
+        },
+      });
+      guildRole = desiredRole;
+    }
+
+    return tx.channelMember.upsert({
+      where: {
+        channelId_userId: { channelId, userId: input.userId },
+      },
+      create: { channelId, userId: input.userId, role: guildRole },
+      update: { role: guildRole },
+    });
   });
 }
 
 export interface ChannelMemberDTO {
   userId: string;
-  role: string;
+  role: GuildRole;
   displayName: string;
   username: string;
   color: string | null;
@@ -259,11 +363,44 @@ export interface ChannelMemberDTO {
   lastSeenAt: string | null;
 }
 
+type MemberUserRow = {
+  displayName: string;
+  username: string;
+  nameColor: string | null;
+  status: string;
+  lastSeenAt: Date | null;
+} | null;
+
+function toMemberDTO(
+  userId: string,
+  role: string,
+  user: MemberUserRow
+): ChannelMemberDTO {
+  const snapshot = presence.resolve(userId, user?.status, user?.lastSeenAt);
+  return {
+    userId,
+    role: normalizeRole(role),
+    displayName: user?.displayName ?? "",
+    username: user?.username ?? "",
+    color: user?.nameColor ?? null,
+    status: snapshot.status,
+    lastSeenAt: snapshot.lastSeenAt,
+  };
+}
+
 export async function listChannelMembers(
   channelId: string,
   userId: string
 ): Promise<{ members: ChannelMemberDTO[] }> {
   await assertChannelMembership(channelId, userId);
+
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { guildId: true },
+  });
+  if (!channel) {
+    throw new NotFoundError("Canal não encontrado");
+  }
 
   const rows = await prisma.channelMember.findMany({
     where: { channelId },
@@ -281,24 +418,413 @@ export async function listChannelMembers(
     orderBy: [{ role: "asc" }, { user: { username: "asc" } }],
   });
 
+  const guildMembers = await prisma.guildMember.findMany({
+    where: {
+      guildId: channel.guildId,
+      userId: { in: rows.map((row) => row.userId) },
+    },
+    select: { userId: true, role: true },
+  });
+  const roleByUser = new Map<string, GuildRole>(
+    guildMembers.map((m) => [m.userId, normalizeRole(m.role)])
+  );
+
   return {
-    members: rows.map((m) => {
-      const snapshot = presence.resolve(
+    members: rows.map((m) =>
+      toMemberDTO(
         m.userId,
-        m.user?.status,
-        m.user?.lastSeenAt
-      );
-      return {
-        userId: m.userId,
-        role: m.role,
-        displayName: m.user?.displayName ?? "",
-        username: m.user?.username ?? "",
-        color: m.user?.nameColor ?? null,
-        status: snapshot.status,
-        lastSeenAt: snapshot.lastSeenAt,
-      };
-    }),
+        roleByUser.get(m.userId) ?? m.role,
+        m.user as MemberUserRow
+      )
+    ),
   };
+}
+
+/** GET /guilds/:id/members — todos os membros do servidor com papel de guild. */
+export async function listGuildMembers(
+  guildId: string,
+  userId: string
+): Promise<{ members: ChannelMemberDTO[] }> {
+  const { guild } = await assertGuildMembership(guildId, userId);
+
+  const rows = await prisma.guildMember.findMany({
+    where: { guildId },
+    include: {
+      user: {
+        select: {
+          displayName: true,
+          username: true,
+          nameColor: true,
+          status: true,
+          lastSeenAt: true,
+        },
+      },
+    },
+  });
+
+  const members = rows.map((m) =>
+    toMemberDTO(m.userId, m.role, m.user as MemberUserRow)
+  );
+
+  // Legado: garante o dono na listagem mesmo sem linha em GuildMember.
+  if (!members.some((m) => m.userId === guild.ownerId)) {
+    const owner = await prisma.user.findUnique({
+      where: { id: guild.ownerId },
+      select: {
+        displayName: true,
+        username: true,
+        nameColor: true,
+        status: true,
+        lastSeenAt: true,
+      },
+    });
+    members.push(toMemberDTO(guild.ownerId, "OWNER", owner as MemberUserRow));
+  }
+
+  members.sort((a, b) => {
+    const diff = roleRank(b.role) - roleRank(a.role);
+    return diff !== 0 ? diff : a.username.localeCompare(b.username);
+  });
+
+  return { members };
+}
+
+export async function updateGuild(
+  actorId: string,
+  guildId: string,
+  input: UpdateGuildInput
+) {
+  await assertGuildPermission(guildId, actorId, PERMISSIONS.GUILD_UPDATE);
+  const guild = await prisma.guild.update({
+    where: { id: guildId },
+    data: {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.description !== undefined
+        ? { description: input.description }
+        : {}),
+      ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
+    },
+    select: {
+      id: true,
+      name: true,
+      description: true,
+      iconUrl: true,
+      ownerId: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+  emitGuildEvent(guildId, "guild:updated", { guildId, guild });
+  return guild;
+}
+
+export async function deleteGuild(actorId: string, guildId: string) {
+  await assertGuildPermission(guildId, actorId, PERMISSIONS.GUILD_DELETE);
+  await prisma.guild.delete({ where: { id: guildId } });
+  emitGuildEvent(guildId, "guild:deleted", { guildId });
+  return { guildId };
+}
+
+export async function updateChannel(
+  actorId: string,
+  channelId: string,
+  input: UpdateChannelInput
+) {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { id: true, guildId: true },
+  });
+  if (!channel) {
+    throw new NotFoundError("Canal não encontrado");
+  }
+  await assertGuildPermission(
+    channel.guildId,
+    actorId,
+    PERMISSIONS.CHANNEL_UPDATE
+  );
+  return prisma.channel.update({
+    where: { id: channelId },
+    data: {
+      ...(input.name !== undefined ? { name: input.name } : {}),
+      ...(input.topic !== undefined ? { topic: input.topic } : {}),
+    },
+  });
+}
+
+export async function deleteChannel(actorId: string, channelId: string) {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { id: true, guildId: true },
+  });
+  if (!channel) {
+    throw new NotFoundError("Canal não encontrado");
+  }
+  await assertGuildPermission(
+    channel.guildId,
+    actorId,
+    PERMISSIONS.CHANNEL_DELETE
+  );
+  await prisma.channel.delete({ where: { id: channelId } });
+  return { id: channelId, guildId: channel.guildId };
+}
+
+export interface TransferOwnershipResult {
+  guildId: string;
+  previousOwnerId: string;
+  newOwnerId: string;
+  previousOwnerRole: "ADMIN";
+  newOwnerRole: "OWNER";
+}
+
+/**
+ * Transfere a propriedade do servidor de forma atômica.
+ * Regras: só o owner atual; alvo precisa existir e ser membro; não pode ser o próprio.
+ * Antigo owner vira ADMIN; novo owner vira OWNER e ganha acesso a todos os canais.
+ */
+export async function transferGuildOwnership(
+  actorId: string,
+  guildId: string,
+  input: TransferOwnershipInput
+): Promise<TransferOwnershipResult> {
+  const newOwnerId = input.userId;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const guild = await tx.guild.findUnique({
+      where: { id: guildId },
+      select: { id: true, ownerId: true },
+    });
+    if (!guild) {
+      throw new NotFoundError("Servidor não encontrado");
+    }
+    if (guild.ownerId !== actorId) {
+      throw new ForbiddenError("Apenas o dono pode transferir a propriedade");
+    }
+    if (newOwnerId === actorId) {
+      throw new ValidationError("Você já é o dono deste servidor");
+    }
+
+    const targetUser = await tx.user.findUnique({
+      where: { id: newOwnerId },
+      select: { id: true },
+    });
+    if (!targetUser) {
+      throw new NotFoundError("Usuário não encontrado");
+    }
+
+    const targetRole = await resolveGuildRole(guild, newOwnerId, tx);
+    if (!targetRole) {
+      throw new ValidationError("O novo dono precisa ser membro do servidor");
+    }
+
+    await tx.guild.update({
+      where: { id: guildId },
+      data: { ownerId: newOwnerId },
+    });
+
+    await tx.guildMember.upsert({
+      where: { guildId_userId: { guildId, userId: actorId } },
+      create: { guildId, userId: actorId, role: "ADMIN" },
+      update: { role: "ADMIN" },
+    });
+    await tx.guildMember.upsert({
+      where: { guildId_userId: { guildId, userId: newOwnerId } },
+      create: { guildId, userId: newOwnerId, role: "OWNER" },
+      update: { role: "OWNER" },
+    });
+
+    const channels = await tx.channel.findMany({
+      where: { guildId },
+      select: { id: true },
+    });
+    for (const channel of channels) {
+      // Antigo owner mantém acesso onde já estava, agora como ADMIN.
+      await tx.channelMember.updateMany({
+        where: { channelId: channel.id, userId: actorId },
+        data: { role: "ADMIN" },
+      });
+      // Novo owner tem acesso a todos os canais do servidor.
+      await tx.channelMember.upsert({
+        where: {
+          channelId_userId: { channelId: channel.id, userId: newOwnerId },
+        },
+        create: { channelId: channel.id, userId: newOwnerId, role: "OWNER" },
+        update: { role: "OWNER" },
+      });
+    }
+
+    return {
+      guildId,
+      previousOwnerId: actorId,
+      newOwnerId,
+      previousOwnerRole: "ADMIN" as const,
+      newOwnerRole: "OWNER" as const,
+    };
+  });
+
+  emitGuildEvent(guildId, "guild:owner-transferred", result);
+  return result;
+}
+
+/** PATCH /guilds/:id/members/:userId — promove/rebaixa com hierarquia. */
+export async function updateGuildMemberRole(
+  actorId: string,
+  guildId: string,
+  targetUserId: string,
+  input: UpdateMemberRoleInput
+) {
+  const newRole: GuildRole = normalizeRole(input.role);
+
+  const result = await prisma.$transaction(async (tx) => {
+    const guild = await tx.guild.findUnique({
+      where: { id: guildId },
+      select: { id: true, ownerId: true },
+    });
+    if (!guild) {
+      throw new NotFoundError("Servidor não encontrado");
+    }
+
+    const actorRole = await resolveGuildRole(guild, actorId, tx);
+    if (!actorRole) {
+      throw new ForbiddenError("Sem acesso a este servidor");
+    }
+    if (!hasPermission(actorRole, PERMISSIONS.MEMBER_ROLE)) {
+      throw new ForbiddenError("Sem permissão para esta ação");
+    }
+    if (actorId === targetUserId) {
+      throw new ForbiddenError("Você não pode alterar seu próprio papel");
+    }
+
+    let currentRole: GuildRole | null = null;
+    if (targetUserId === guild.ownerId) {
+      currentRole = "OWNER";
+    } else {
+      const membership = await tx.guildMember.findUnique({
+        where: { guildId_userId: { guildId, userId: targetUserId } },
+        select: { role: true },
+      });
+      if (membership) {
+        currentRole = normalizeRole(membership.role);
+      } else {
+        const legacy = await tx.channelMember.findFirst({
+          where: { userId: targetUserId, channel: { guildId } },
+          select: { role: true },
+        });
+        if (!legacy) {
+          throw new NotFoundError("Membro não encontrado");
+        }
+        const legacyRole = normalizeRole(legacy.role);
+        currentRole = legacyRole === "OWNER" ? "ADMIN" : legacyRole;
+      }
+    }
+
+    if (!canManageRole(actorRole, currentRole, newRole)) {
+      throw new ForbiddenError("Sem permissão para alterar este papel");
+    }
+
+    await tx.guildMember.upsert({
+      where: { guildId_userId: { guildId, userId: targetUserId } },
+      create: { guildId, userId: targetUserId, role: newRole },
+      update: { role: newRole },
+    });
+    await tx.channelMember.updateMany({
+      where: { userId: targetUserId, channel: { guildId } },
+      data: { role: newRole },
+    });
+
+    return {
+      guildId,
+      userId: targetUserId,
+      role: newRole,
+      previousRole: currentRole,
+    };
+  });
+
+  emitGuildEvent(guildId, "guild:member-updated", {
+    guildId: result.guildId,
+    userId: result.userId,
+    role: result.role,
+  });
+  return result;
+}
+
+/** DELETE /guilds/:id/members/:userId — remove do servidor e de todos os canais. */
+export async function removeGuildMember(
+  actorId: string,
+  guildId: string,
+  targetUserId: string
+) {
+  const result = await prisma.$transaction(async (tx) => {
+    const guild = await tx.guild.findUnique({
+      where: { id: guildId },
+      select: { id: true, ownerId: true },
+    });
+    if (!guild) {
+      throw new NotFoundError("Servidor não encontrado");
+    }
+
+    const actorRole = await resolveGuildRole(guild, actorId, tx);
+    if (!actorRole) {
+      throw new ForbiddenError("Sem acesso a este servidor");
+    }
+    if (!hasPermission(actorRole, PERMISSIONS.MEMBER_REMOVE)) {
+      throw new ForbiddenError("Sem permissão para esta ação");
+    }
+    if (targetUserId === guild.ownerId) {
+      throw new ForbiddenError(
+        "O dono não pode ser removido; transfira a propriedade antes"
+      );
+    }
+
+    let targetRole: GuildRole | null = null;
+    const membership = await tx.guildMember.findUnique({
+      where: { guildId_userId: { guildId, userId: targetUserId } },
+      select: { role: true },
+    });
+    if (membership) {
+      targetRole = normalizeRole(membership.role);
+    } else {
+      const legacy = await tx.channelMember.findFirst({
+        where: { userId: targetUserId, channel: { guildId } },
+        select: { role: true },
+      });
+      if (!legacy) {
+        throw new NotFoundError("Membro não encontrado");
+      }
+      const legacyRole = normalizeRole(legacy.role);
+      targetRole = legacyRole === "OWNER" ? "ADMIN" : legacyRole;
+    }
+
+    if (
+      actorId !== targetUserId &&
+      actorRole !== "OWNER" &&
+      roleRank(targetRole) >= roleRank(actorRole)
+    ) {
+      throw new ForbiddenError(
+        "Não é possível remover um membro de papel igual ou superior"
+      );
+    }
+
+    await tx.guildMember.deleteMany({
+      where: { guildId, userId: targetUserId },
+    });
+    await tx.channelMember.deleteMany({
+      where: { userId: targetUserId, channel: { guildId } },
+    });
+
+    return { guildId, userId: targetUserId, role: targetRole };
+  });
+
+  emitGuildEvent(guildId, "guild:member-removed", {
+    guildId,
+    userId: targetUserId,
+  });
+  emitUserEvent(targetUserId, "guild:member-removed", {
+    guildId,
+    userId: targetUserId,
+  });
+  removeUserFromGuildRoom(targetUserId, guildId);
+
+  return result;
 }
 
 /** 410 Gone: convite expirado ou com usos esgotados. */
@@ -309,23 +835,17 @@ export class InviteExpiredError extends ApiError {
 }
 
 export async function createInvite(
-  ownerId: string,
+  actorId: string,
   guildId: string,
   input?: { expiresInHours?: number; maxUses?: number }
 ) {
-  const guild = await prisma.guild.findUnique({ where: { id: guildId } });
-  if (!guild) {
-    throw new NotFoundError("Servidor não encontrado");
-  }
-  if (guild.ownerId !== ownerId) {
-    throw new ForbiddenError("Apenas o dono pode criar convites");
-  }
+  await assertGuildPermission(guildId, actorId, PERMISSIONS.INVITE_CREATE);
   const expiresInHours = input?.expiresInHours ?? 168;
   return prisma.invite.create({
     data: {
       token: randomBytes(24).toString("hex"),
       guildId,
-      createdById: ownerId,
+      createdById: actorId,
       expiresAt: new Date(Date.now() + expiresInHours * 3600_000),
       maxUses: input?.maxUses ?? null,
     },
@@ -378,18 +898,28 @@ export async function acceptInvite(
     throw new NotFoundError("Servidor sem canais");
   }
 
-  // Idempotente: upsert com update vazio nunca duplica (@@unique channel+user).
-  for (const ch of channels) {
-    await prisma.channelMember.upsert({
-      where: { channelId_userId: { channelId: ch.id, userId } },
-      create: { channelId: ch.id, userId, role: "MEMBER" },
+  return prisma.$transaction(async (tx) => {
+    // Papel no servidor: cria como MEMBER se ainda não existir (idempotente).
+    const guildMember = await tx.guildMember.upsert({
+      where: { guildId_userId: { guildId: invite.guildId, userId } },
+      create: { guildId: invite.guildId, userId, role: "MEMBER" },
       update: {},
+      select: { role: true },
     });
-  }
-  await prisma.invite.update({
-    where: { id: invite.id },
-    data: { uses: { increment: 1 } },
-  });
+    const role = normalizeRole(guildMember.role);
 
-  return { guildId: invite.guildId, firstChannelId: channels[0].id };
+    for (const ch of channels) {
+      await tx.channelMember.upsert({
+        where: { channelId_userId: { channelId: ch.id, userId } },
+        create: { channelId: ch.id, userId, role },
+        update: { role },
+      });
+    }
+    await tx.invite.update({
+      where: { id: invite.id },
+      data: { uses: { increment: 1 } },
+    });
+
+    return { guildId: invite.guildId, firstChannelId: channels[0].id };
+  });
 }

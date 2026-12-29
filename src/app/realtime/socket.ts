@@ -7,6 +7,7 @@ import { createClient } from "redis";
 import { env } from "../config";
 import { prisma } from "../database/prisma";
 import { logger } from "../../shared/logger";
+import { setRealtimeIO } from "./events";
 import { UnauthorizedError } from "../@types/errors/unauthorized-error";
 import {
   sendMessageSchema,
@@ -54,6 +55,10 @@ export function roomForGuild(guildId: string): string {
   return `guild:${guildId}`;
 }
 
+export function roomForUser(userId: string): string {
+  return `user:${userId}`;
+}
+
 function extractBearerToken(raw?: string | null): string {
   if (!raw) throw new UnauthorizedError("Token não informado");
   const token = raw.startsWith("Bearer ") ? raw.slice(7) : raw;
@@ -98,6 +103,7 @@ async function guildIdsForUser(userId: string): Promise<string[]> {
     where: {
       OR: [
         { ownerId: userId },
+        { members: { some: { userId } } },
         { channels: { some: { members: { some: { userId } } } } },
       ],
     },
@@ -135,6 +141,7 @@ async function attachPresence(socket: Socket): Promise<void> {
   });
 
   try {
+    await socket.join(roomForUser(userId));
     const guildIds = await guildIdsForUser(userId);
     await Promise.all(
       guildIds.map((guildId) => socket.join(roomForGuild(guildId)))
@@ -489,6 +496,8 @@ export function createRealtimeServer(app: Express): {
     cors: { origin: env.FRONTEND_URL, credentials: true },
     transports: ["websocket"],
   });
+
+  setRealtimeIO(io);
 
   io.use(async (socket, next) => {
     try {

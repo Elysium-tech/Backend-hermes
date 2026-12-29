@@ -4,7 +4,13 @@ import { Prisma } from "@prisma/client";
 vi.mock("../database/prisma", () => ({
   prisma: {
     session: { findUnique: vi.fn(), delete: vi.fn() },
-    channel: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+    channel: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
     channelMember: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -13,11 +19,31 @@ vi.mock("../database/prisma", () => ({
       findMany: vi.fn(),
       count: vi.fn(),
       groupBy: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    guildMember: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      upsert: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      updateMany: vi.fn(),
+      deleteMany: vi.fn(),
+      count: vi.fn(),
     },
     invite: { findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
     message: { create: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() },
-    guild: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+    guild: {
+      findUnique: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    },
     user: { findUnique: vi.fn(), findMany: vi.fn() },
+    $transaction: vi.fn(),
   },
 }));
 
@@ -76,6 +102,11 @@ function mockVerify(payload: unknown) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(prisma.$transaction).mockImplementation(async (arg: any) =>
+    typeof arg === "function" ? arg(prisma) : Promise.all(arg)
+  );
+  vi.mocked(prisma.guildMember.findMany).mockResolvedValue([] as any);
+  vi.mocked(prisma.channelMember.findMany).mockResolvedValue([] as any);
 });
 
 describe("verifySocketToken (auth igual auth-middleware)", () => {
@@ -223,8 +254,8 @@ describe("listChannelMessages (histórico)", () => {
   });
 });
 
-describe("guild/channel admin (owner)", () => {
-  it("createChannel exige owner da guild", async () => {
+describe("guild/channel admin (RBAC)", () => {
+  it("createChannel exige permissão channel:create", async () => {
     vi.mocked(prisma.guild.findUnique).mockResolvedValue({
       id: "g-1",
       ownerId: "owner-1",
@@ -234,10 +265,14 @@ describe("guild/channel admin (owner)", () => {
     ).rejects.toThrow(ForbiddenError);
   });
 
-  it("addChannelMember exige owner da guild", async () => {
+  it("addChannelMember exige permissão member:add", async () => {
     vi.mocked(prisma.channel.findUnique).mockResolvedValue({
       id: "ch-1",
-      guild: { ownerId: "owner-1" },
+      guildId: "g-1",
+    } as any);
+    vi.mocked(prisma.guild.findUnique).mockResolvedValue({
+      id: "g-1",
+      ownerId: "owner-1",
     } as any);
     await expect(
       addChannelMember("intruso", "ch-1", { userId: "user-2", role: "MEMBER" })
@@ -259,6 +294,7 @@ describe("listGuildsForUser (GET /guilds)", () => {
         where: {
           OR: [
             { ownerId: "user-1" },
+            { members: { some: { userId: "user-1" } } },
             { channels: { some: { members: { some: { userId: "user-1" } } } } },
           ],
         },
@@ -521,7 +557,10 @@ describe("MessageDTO com autor", () => {
 
 describe("listChannelMembers (GET /channels/:id/members)", () => {
   beforeEach(() => {
-    vi.mocked(prisma.channel.findUnique).mockResolvedValue({ id: "ch-1" } as any);
+    vi.mocked(prisma.channel.findUnique).mockResolvedValue({
+      id: "ch-1",
+      guildId: "g-1",
+    } as any);
     vi.mocked(prisma.channelMember.findUnique).mockResolvedValue({
       id: "m-1",
     } as any);
@@ -563,6 +602,10 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
         },
       },
     ] as any);
+    vi.mocked(prisma.guildMember.findMany).mockResolvedValue([
+      { userId: "user-1", role: "OWNER" },
+      { userId: "user-2", role: "ADMIN" },
+    ] as any);
     const res = await listChannelMembers("ch-1", "user-1");
     expect(res.members).toEqual([
       {
@@ -576,7 +619,7 @@ describe("listChannelMembers (GET /channels/:id/members)", () => {
       },
       {
         userId: "user-2",
-        role: "MEMBER",
+        role: "ADMIN",
         displayName: "Ada",
         username: "ada",
         color: null,
@@ -741,16 +784,26 @@ describe("convites (Invite)", () => {
       { id: "ch-1" },
       { id: "ch-2" },
     ] as any);
+    vi.mocked(prisma.guildMember.upsert).mockResolvedValue({
+      role: "MEMBER",
+    } as any);
     vi.mocked(prisma.channelMember.upsert).mockResolvedValue({} as any);
     vi.mocked(prisma.invite.update).mockResolvedValue({} as any);
 
     const res = await acceptInvite("user-9", "tok");
     expect(res).toEqual({ guildId: "g-1", firstChannelId: "ch-1" });
+    expect(prisma.guildMember.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { guildId_userId: { guildId: "g-1", userId: "user-9" } },
+        create: { guildId: "g-1", userId: "user-9", role: "MEMBER" },
+        update: {},
+      })
+    );
     expect(prisma.channelMember.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.channelMember.upsert).toHaveBeenCalledWith({
       where: { channelId_userId: { channelId: "ch-1", userId: "user-9" } },
       create: { channelId: "ch-1", userId: "user-9", role: "MEMBER" },
-      update: {},
+      update: { role: "MEMBER" },
     });
     expect(prisma.invite.update).toHaveBeenCalledWith({
       where: { id: "inv-1" },
@@ -770,6 +823,9 @@ describe("convites (Invite)", () => {
     vi.mocked(prisma.channel.findMany).mockResolvedValue([
       { id: "ch-1" },
     ] as any);
+    vi.mocked(prisma.guildMember.upsert).mockResolvedValue({
+      role: "MEMBER",
+    } as any);
     vi.mocked(prisma.channelMember.upsert).mockResolvedValue({} as any);
     vi.mocked(prisma.invite.update).mockResolvedValue({} as any);
 
