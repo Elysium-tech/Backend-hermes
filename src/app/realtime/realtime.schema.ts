@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ASSIGNABLE_ROLES } from "../permissions";
 
 const AUDIO_URL_PATTERN =
   /^\/media\/audio\/[a-f0-9-]{36}\.(webm|ogg|m4a|mp3|wav)$/;
@@ -75,13 +76,6 @@ export const createGuildSchema = z.object({
 
 export type CreateGuildInput = z.infer<typeof createGuildSchema>;
 
-export const updateGuildSchema = z.object({
-  name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
-  description: z.string().max(500).optional(),
-});
-
-export type UpdateGuildInput = z.infer<typeof updateGuildSchema>;
-
 export const createChannelSchema = z.object({
   guildId: z.string().min(1, "guildId é obrigatório"),
   name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
@@ -91,19 +85,55 @@ export const createChannelSchema = z.object({
 
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
 
-export const updateChannelSchema = z.object({
-  name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
-  topic: z.string().max(500).optional(),
+export const assignableRoleSchema = z.enum(ASSIGNABLE_ROLES, {
+  message: "Papel inválido (use ADMIN, MODERATOR ou MEMBER)",
 });
-
-export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
 
 export const addMemberSchema = z.object({
   userId: z.string().min(1, "userId é obrigatório"),
-  role: z.string().default("MEMBER"),
+  role: assignableRoleSchema.default("MEMBER"),
 });
 
 export type AddMemberInput = z.infer<typeof addMemberSchema>;
+
+/** PATCH /guilds/:id/members/:userId — papel no servidor. */
+export const updateMemberRoleSchema = z.object({
+  role: assignableRoleSchema,
+});
+
+export type UpdateMemberRoleInput = z.infer<typeof updateMemberRoleSchema>;
+
+/** PATCH /guilds/:id/owner — transferência de propriedade. */
+export const transferOwnershipSchema = z.object({
+  userId: z.string().min(1, "userId é obrigatório"),
+});
+
+export type TransferOwnershipInput = z.infer<typeof transferOwnershipSchema>;
+
+/** PATCH /guilds/:id — edição do servidor. */
+export const updateGuildSchema = z
+  .object({
+    name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50).optional(),
+    description: z.string().max(500).optional(),
+    iconUrl: z.string().max(500).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Informe ao menos um campo para atualizar",
+  });
+
+export type UpdateGuildInput = z.infer<typeof updateGuildSchema>;
+
+/** PATCH /channels/:id — edição do canal. */
+export const updateChannelSchema = z
+  .object({
+    name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50).optional(),
+    topic: z.string().max(500).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Informe ao menos um campo para atualizar",
+  });
+
+export type UpdateChannelInput = z.infer<typeof updateChannelSchema>;
 
 export const createInviteSchema = z.object({
   expiresInHours: z.coerce.number().int().positive().default(168),

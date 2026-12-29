@@ -24,6 +24,7 @@ model User {
 
   sessions           Session[]
   ownedGuilds        Guild[]         @relation("GuildOwner")
+  guildMemberships   GuildMember[]
   channelMemberships ChannelMember[]
   messages           Message[]
   reactions          Reaction[]
@@ -75,8 +76,25 @@ model Guild {
   owner    User      @relation("GuildOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   channels Channel[]
   invites  Invite[]
+  members  GuildMember[]
 
   @@index([ownerId])
+}
+
+/// Papel do usuário no servidor (fonte de verdade do RBAC).
+/// OWNER é sempre espelhado em Guild.ownerId; ADMIN/MODERATOR/MEMBER são delegáveis.
+model GuildMember {
+  id       String   @id @default(uuid())
+  guildId  String
+  userId   String
+  role     String   @default("MEMBER")
+  joinedAt DateTime @default(now())
+
+  guild Guild @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([guildId, userId])
+  @@index([userId])
 }
 
 model Channel {
