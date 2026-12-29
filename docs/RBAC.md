@@ -68,8 +68,8 @@ Emitidos nas rooms `guild:{guildId}` (e `user:{userId}` na remoção):
 - `guild:owner-transferred` → `{ guildId, previousOwnerId, newOwnerId, previousOwnerRole, newOwnerRole }`
 - `guild:member-updated` → `{ guildId, userId, role }`
 - `guild:member-removed` → `{ guildId, userId }`
-- `guild:updated` → `{ guildId, guild }`
-- `guild:deleted` → `{ guildId }`
+- `guild:updated` → `{ id, guildId, name, description, iconUrl, guild }`
+- `guild:deleted` → `{ id, guildId }`
 
 ## Migração
 
