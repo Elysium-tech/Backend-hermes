@@ -27,7 +27,7 @@ vi.mock("jsonwebtoken", () => ({
 
 import jwt from "jsonwebtoken";
 import { prisma } from "../database/prisma";
-import { verifySocketToken, registerSocketHandlers } from "./socket";
+import { verifySocketToken, registerSocketHandlers, getAllowedSocketOrigins } from "./socket";
 import {
   sendChannelMessage,
   listChannelMessages,
@@ -1399,5 +1399,33 @@ describe("updateGuild / deleteGuild / updateChannel / deleteChannel", () => {
   it("deleteChannel: canal inexistente lança NotFoundError", async () => {
     vi.mocked(prisma.channel.findUnique).mockResolvedValue(null);
     await expect(deleteChannel("u-1", "ch-missing")).rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("getAllowedSocketOrigins", () => {
+  it("inclui FRONTEND_URL e origens nativas (Electron/Capacitor) sem duplicatas", () => {
+    const origins = getAllowedSocketOrigins("https://hermes.elysiummcz.qd.je");
+    expect(origins).toEqual([
+      "https://hermes.elysiummcz.qd.je",
+      "https://localhost",
+      "http://localhost",
+      "capacitor://localhost",
+      "app://hermes",
+    ]);
+  });
+
+  it("faz parse de CORS_ORIGINS separado por vírgula e remove duplicatas", () => {
+    const origins = getAllowedSocketOrigins(
+      "https://hermes.elysiummcz.qd.je",
+      "https://localhost, https://custom.app , app://hermes",
+    );
+    expect(origins).toEqual([
+      "https://hermes.elysiummcz.qd.je",
+      "https://localhost",
+      "http://localhost",
+      "capacitor://localhost",
+      "app://hermes",
+      "https://custom.app",
+    ]);
   });
 });

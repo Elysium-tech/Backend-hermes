@@ -488,13 +488,37 @@ export function emitToGuild(guildId: string, event: string, payload: unknown): v
   activeIO?.to(`guild:${guildId}`).emit(event, payload);
 }
 
+const NATIVE_APP_ORIGINS = [
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost",
+  "app://hermes",
+] as const;
+
+/**
+ * Monta a lista deduplicada de origens CORS aceitas pelo Socket.IO,
+ * combinando o frontend web (`FRONTEND_URL`), as origens padrão de apps
+ * Electron/Capacitor e eventuais origens extras em `CORS_ORIGINS`.
+ */
+export function getAllowedSocketOrigins(
+  frontendUrl = env.FRONTEND_URL,
+  extraOrigins = env.CORS_ORIGINS,
+): string[] {
+  const extras = (extraOrigins ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  return Array.from(new Set([frontendUrl, ...NATIVE_APP_ORIGINS, ...extras]));
+}
+
 export function createRealtimeServer(app: Express): {
   httpServer: HttpServer;
   io: Server;
 } {
   const httpServer = createServer(app);
   const io = new Server(httpServer, {
-    cors: { origin: env.FRONTEND_URL, credentials: true },
+    cors: { origin: getAllowedSocketOrigins(), credentials: true },
     transports: ["websocket"],
   });
   activeIO = io;
