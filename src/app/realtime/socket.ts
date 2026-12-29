@@ -221,6 +221,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         authorId: userId,
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
+        audio: parsed.data.audio,
       });
       if (!deduplicated) {
         io.to(roomForChannel(parsed.data.channelId)).emit("message:new", message);
@@ -455,6 +456,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         username: participant.username,
         color: participant.color,
         content: parsed.data.content,
+        audio: parsed.data.audio,
       });
       if (!deduplicated) {
         io.to(room).emit("call:chat:message", message);
@@ -487,15 +489,46 @@ async function setupRedisAdapter(io: Server): Promise<void> {
   logger.info("Socket.IO com Redis adapter (multi-instância)");
 }
 
+let activeIO: Server | null = null;
+
+export function emitToGuild(guildId: string, event: string, payload: unknown): void {
+  activeIO?.to(`guild:${guildId}`).emit(event, payload);
+}
+
+const NATIVE_APP_ORIGINS = [
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost",
+  "app://hermes",
+] as const;
+
+/**
+ * Monta a lista deduplicada de origens CORS aceitas pelo Socket.IO,
+ * combinando o frontend web (`FRONTEND_URL`), as origens padrão de apps
+ * Electron/Capacitor e eventuais origens extras em `CORS_ORIGINS`.
+ */
+export function getAllowedSocketOrigins(
+  frontendUrl = env.FRONTEND_URL,
+  extraOrigins = env.CORS_ORIGINS,
+): string[] {
+  const extras = (extraOrigins ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  return Array.from(new Set([frontendUrl, ...NATIVE_APP_ORIGINS, ...extras]));
+}
+
 export function createRealtimeServer(app: Express): {
   httpServer: HttpServer;
   io: Server;
 } {
   const httpServer = createServer(app);
   const io = new Server(httpServer, {
-    cors: { origin: env.FRONTEND_URL, credentials: true },
+    cors: { origin: getAllowedSocketOrigins(), credentials: true },
     transports: ["websocket"],
   });
+  activeIO = io;
 
   setRealtimeIO(io);
 

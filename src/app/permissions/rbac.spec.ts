@@ -490,7 +490,7 @@ describe("RBAC em guild/channel/invite", () => {
     await expect(deleteGuild("admin-1", "g-1")).rejects.toThrow(ForbiddenError);
     expect(prisma.guild.delete).not.toHaveBeenCalled();
 
-    await expect(deleteGuild("owner-1", "g-1")).resolves.toEqual({ guildId: "g-1" });
+    await expect(deleteGuild("owner-1", "g-1")).resolves.toEqual({ id: "g-1" });
     expect(prisma.guild.delete).toHaveBeenCalledWith({ where: { id: "g-1" } });
   });
 

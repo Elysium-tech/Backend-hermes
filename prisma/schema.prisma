@@ -133,6 +133,9 @@ model Message {
   authorId        String
   clientMessageId String   @unique
   content         String
+  kind            String   @default("TEXT")
+  audioUrl        String?
+  audioDurationMs Int?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 

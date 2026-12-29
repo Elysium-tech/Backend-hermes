@@ -3,6 +3,7 @@ import { logger } from "../../shared/logger";
 import { ApiError } from "../@types/api/api-error";
 import { ApiResponseFactory } from "../@types/api/response.factory";
 import { InternalError } from "../@types/errors/internal-error";
+import { PayloadTooLargeError } from "../@types/errors/payload-too-large-error";
 
 export function errorMiddleware(
   err: Error,
@@ -19,6 +20,13 @@ export function errorMiddleware(
     }
 
     return res.status(err.statusCode).json(ApiResponseFactory.error(err));
+  }
+
+  if ((err as { type?: string }).type === "entity.too.large") {
+    const tooLarge = new PayloadTooLargeError(
+      "Arquivo muito grande. O limite é de 10 MB para áudios."
+    );
+    return res.status(413).json(ApiResponseFactory.error(tooLarge));
   }
 
   logger.error({ err }, "Erro interno não tratado");

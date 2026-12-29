@@ -18,6 +18,7 @@ import {
   sendChannelMessage,
   updateChannel,
 } from "../realtime/realtime.service";
+import { emitToGuild } from "../realtime/socket";
 
 export const channelRoutes = Router();
 
@@ -36,46 +37,6 @@ channelRoutes.post(
       return res
         .status(201)
         .json(ApiResponseFactory.success(channel, "Canal criado", 201));
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-channelRoutes.patch(
-  "/:id",
-  authMiddleware,
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const parsed = updateChannelSchema.safeParse(req.body);
-      if (!parsed.success) {
-        throw new SchemaValidationError(
-          parsed.error.issues[0]?.message || "Dados inválidos"
-        );
-      }
-      const channel = await updateChannel(
-        req.user!.id,
-        req.params.id as string,
-        parsed.data
-      );
-      return res
-        .status(200)
-        .json(ApiResponseFactory.success(channel, "Canal atualizado"));
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-channelRoutes.delete(
-  "/:id",
-  authMiddleware,
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const result = await deleteChannel(req.user!.id, req.params.id as string);
-      return res
-        .status(200)
-        .json(ApiResponseFactory.success(result, "Canal removido"));
     } catch (err) {
       next(err);
     }
@@ -169,6 +130,7 @@ channelRoutes.post(
         authorId: req.user!.id,
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
+        audio: parsed.data.audio,
       });
       const status = deduplicated ? 200 : 201;
       return res
@@ -180,6 +142,56 @@ channelRoutes.post(
             status
           )
         );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.patch(
+  "/:id",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = updateChannelSchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new SchemaValidationError(
+          parsed.error.issues[0]?.message || "Dados inválidos"
+        );
+      }
+      const updated = await updateChannel(
+        req.user!.id,
+        req.params.id as string,
+        parsed.data
+      );
+      emitToGuild(updated.guildId, "channel:updated", {
+        id: updated.id,
+        guildId: updated.guildId,
+        name: updated.name,
+        topic: updated.topic,
+      });
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(updated, "Canal atualizado"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.delete(
+  "/:id",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = await deleteChannel(req.user!.id, req.params.id as string);
+      emitToGuild(result.guildId, "channel:deleted", {
+        id: result.id,
+        guildId: result.guildId,
+      });
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(result, "Canal apagado"));
     } catch (err) {
       next(err);
     }

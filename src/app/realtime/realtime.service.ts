@@ -21,6 +21,7 @@ import {
 import { emitGuildEvent, emitUserEvent, removeUserFromGuildRoom } from "./events";
 import type {
   AddMemberInput,
+  AudioAttachmentInput,
   CreateChannelInput,
   CreateGuildInput,
   PresenceStatus,
@@ -40,20 +41,33 @@ export function toMessageDTO(message: {
   authorId: string;
   clientMessageId: string;
   content: string;
+  kind?: string | null;
+  audioUrl?: string | null;
+  audioDurationMs?: number | null;
   createdAt: Date;
   updatedAt: Date;
-  author?: { displayName: string; username: string; nameColor?: string | null } | null;
+  author?: {
+    displayName: string;
+    username: string;
+    avatarUrl?: string | null;
+    nameColor?: string | null;
+  } | null;
 }) {
+  const audioUrl = message.audioUrl ?? null;
   return {
     id: message.id,
     channelId: message.channelId,
     authorId: message.authorId,
     clientMessageId: message.clientMessageId,
     content: message.content,
+    kind: message.kind ?? (audioUrl ? "AUDIO" : "TEXT"),
+    audioUrl,
+    audioDurationMs: message.audioDurationMs ?? null,
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
+    authorAvatarUrl: message.author?.avatarUrl ?? null,
     authorColor: message.author?.nameColor ?? null,
   };
 }
@@ -85,6 +99,7 @@ export async function sendChannelMessage(input: {
   authorId: string;
   content: string;
   clientMessageId: string;
+  audio?: AudioAttachmentInput;
 }): Promise<{ message: MessageDTO; deduplicated: boolean }> {
   await assertChannelMembership(input.channelId, input.authorId);
 
@@ -93,11 +108,14 @@ export async function sendChannelMessage(input: {
       data: {
         channelId: input.channelId,
         authorId: input.authorId,
-        content: input.content,
+        content: input.audio ? input.content.trim() : input.content,
         clientMessageId: input.clientMessageId,
+        kind: input.audio ? "AUDIO" : "TEXT",
+        audioUrl: input.audio?.url ?? null,
+        audioDurationMs: input.audio?.durationMs ?? null,
       },
       include: {
-        author: { select: { displayName: true, username: true, nameColor: true } },
+        author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
       },
     });
     return { message: toMessageDTO(created), deduplicated: false };
@@ -109,7 +127,7 @@ export async function sendChannelMessage(input: {
       const existing = await prisma.message.findUnique({
         where: { clientMessageId: input.clientMessageId },
         include: {
-          author: { select: { displayName: true, username: true, nameColor: true } },
+          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
         },
       });
       if (existing) {
@@ -149,7 +167,7 @@ export async function listChannelMessages(input: {
     orderBy: { createdAt: "desc" },
     take: limit + 1,
     include: {
-      author: { select: { displayName: true, username: true, nameColor: true } },
+      author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
     },
   });
 
@@ -358,6 +376,7 @@ export interface ChannelMemberDTO {
   role: GuildRole;
   displayName: string;
   username: string;
+  avatarUrl: string | null;
   color: string | null;
   status: PresenceStatus;
   lastSeenAt: string | null;
@@ -366,6 +385,7 @@ export interface ChannelMemberDTO {
 type MemberUserRow = {
   displayName: string;
   username: string;
+  avatarUrl: string | null;
   nameColor: string | null;
   status: string;
   lastSeenAt: Date | null;
@@ -382,6 +402,7 @@ function toMemberDTO(
     role: normalizeRole(role),
     displayName: user?.displayName ?? "",
     username: user?.username ?? "",
+    avatarUrl: user?.avatarUrl ?? null,
     color: user?.nameColor ?? null,
     status: snapshot.status,
     lastSeenAt: snapshot.lastSeenAt,
@@ -409,6 +430,7 @@ export async function listChannelMembers(
         select: {
           displayName: true,
           username: true,
+          avatarUrl: true,
           nameColor: true,
           status: true,
           lastSeenAt: true,
@@ -454,6 +476,7 @@ export async function listGuildMembers(
         select: {
           displayName: true,
           username: true,
+          avatarUrl: true,
           nameColor: true,
           status: true,
           lastSeenAt: true,
@@ -473,6 +496,7 @@ export async function listGuildMembers(
       select: {
         displayName: true,
         username: true,
+        avatarUrl: true,
         nameColor: true,
         status: true,
         lastSeenAt: true,
@@ -514,15 +538,22 @@ export async function updateGuild(
       updatedAt: true,
     },
   });
-  emitGuildEvent(guildId, "guild:updated", { guildId, guild });
+  emitGuildEvent(guildId, "guild:updated", {
+    id: guild.id,
+    guildId: guild.id,
+    name: guild.name,
+    description: guild.description,
+    iconUrl: guild.iconUrl,
+    guild,
+  });
   return guild;
 }
 
 export async function deleteGuild(actorId: string, guildId: string) {
   await assertGuildPermission(guildId, actorId, PERMISSIONS.GUILD_DELETE);
   await prisma.guild.delete({ where: { id: guildId } });
-  emitGuildEvent(guildId, "guild:deleted", { guildId });
-  return { guildId };
+  emitGuildEvent(guildId, "guild:deleted", { id: guildId, guildId });
+  return { id: guildId };
 }
 
 export async function updateChannel(

@@ -93,7 +93,7 @@ guildRoutes.delete(
       const result = await deleteGuild(req.user!.id, req.params.id as string);
       return res
         .status(200)
-        .json(ApiResponseFactory.success(result, "Servidor removido"));
+        .json(ApiResponseFactory.success(result, "Servidor apagado"));
     } catch (err) {
       next(err);
     }
