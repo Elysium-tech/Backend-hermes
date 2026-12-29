@@ -12,6 +12,8 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32, "JWT_SECRET deve ter no mínimo 32 caracteres"),
   SALT_ROUNDS: z.coerce.number().min(4).max(15).default(10),
   FRONTEND_URL: z.string().default("http://localhost:5173"),
+  // Origens extras (separadas por vírgula) aceitas pelo Socket.IO (ex.: apps desktop/mobile).
+  CORS_ORIGINS: z.string().optional(),
   BACKEND_URL: z.string().default("http://localhost:3000"),
   LOG_PRETTY: z.coerce.boolean().default(true),
   LOG_LEVEL: z
