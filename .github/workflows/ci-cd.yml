@@ -47,8 +47,9 @@ jobs:
             flock -w 300 /tmp/hermes-deploy.lock bash -c '
               set -e
               cd $APP_DIR
+              git checkout -- package-lock.json
               git pull --ff-only origin ${{ github.ref_name }}
-              npm install --no-audit --no-fund
+              npm ci --no-audit --no-fund
               npx prisma generate
               npx prisma migrate deploy
               NODE_OPTIONS=\"--max-old-space-size=1536\" npm run build
