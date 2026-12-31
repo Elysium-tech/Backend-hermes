@@ -3,6 +3,7 @@ import { prisma } from "../database/prisma";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
 import { NotFoundError } from "../@types/errors/not-found-error";
 import { env } from "../config";
+import { assertGuildMembership } from "../permissions";
 
 /** Contrato mínimo de socket necessário para criar/entrar na room de call. */
 export interface CallRoomSocket {
@@ -223,22 +224,7 @@ export async function listGuildCallParticipantsForUser(
   guildId: string,
   userId: string
 ): Promise<{ channels: Record<string, CallParticipant[]> }> {
-  const guild = await prisma.guild.findUnique({
-    where: { id: guildId },
-    select: { id: true, ownerId: true },
-  });
-  if (!guild) {
-    throw new NotFoundError("Servidor não encontrado");
-  }
-  if (guild.ownerId !== userId) {
-    const membership = await prisma.channelMember.findFirst({
-      where: { userId, channel: { guildId } },
-      select: { id: true },
-    });
-    if (!membership) {
-      throw new ForbiddenError("Sem acesso a este servidor");
-    }
-  }
+  await assertGuildMembership(guildId, userId);
   return { channels: getGuildCallParticipants(guildId) };
 }
 

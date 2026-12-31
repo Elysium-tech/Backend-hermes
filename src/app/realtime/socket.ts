@@ -7,6 +7,7 @@ import { createClient } from "redis";
 import { env } from "../config";
 import { prisma } from "../database/prisma";
 import { logger } from "../../shared/logger";
+import { setRealtimeIO } from "./events";
 import { UnauthorizedError } from "../@types/errors/unauthorized-error";
 import {
   sendMessageSchema,
@@ -23,10 +24,7 @@ import {
   toMessageDTO,
 } from "./realtime.service";
 import { presence } from "./presence.service";
-import {
-  notifyChannelMessage,
-  roomForUser,
-} from "../services/notifications/notification.service";
+import { notifyChannelMessage } from "../services/notifications/notification.service";
 import {
   createCallRoom,
   storeLastSignal,
@@ -56,6 +54,10 @@ export function roomForChannel(channelId: string): string {
 
 export function roomForGuild(guildId: string): string {
   return `guild:${guildId}`;
+}
+
+export function roomForUser(userId: string): string {
+  return `user:${userId}`;
 }
 
 function extractBearerToken(raw?: string | null): string {
@@ -102,6 +104,7 @@ async function guildIdsForUser(userId: string): Promise<string[]> {
     where: {
       OR: [
         { ownerId: userId },
+        { members: { some: { userId } } },
         { channels: { some: { members: { some: { userId } } } } },
       ],
     },
@@ -533,6 +536,8 @@ export function createRealtimeServer(app: Express): {
     transports: ["websocket"],
   });
   activeIO = io;
+
+  setRealtimeIO(io);
 
   io.use(async (socket, next) => {
     try {
