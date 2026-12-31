@@ -25,6 +25,10 @@ import {
 } from "./realtime.service";
 import { presence } from "./presence.service";
 import {
+  notifyChannelMessage,
+  roomForUser,
+} from "../services/notifications/notification.service";
+import {
   createCallRoom,
   storeLastSignal,
   clearCallSignals,
@@ -225,6 +229,12 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
       });
       if (!deduplicated) {
         io.to(roomForChannel(parsed.data.channelId)).emit("message:new", message);
+        void notifyChannelMessage(io, message).catch((err) =>
+          logger.warn(
+            { err, messageId: message.id },
+            "Falha ao disparar notificações da mensagem"
+          )
+        );
       }
       return ack?.({
         ok: true,

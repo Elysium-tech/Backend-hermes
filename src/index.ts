@@ -13,6 +13,7 @@ import { channelRoutes } from "./app/routes/channel.routes";
 import { inviteRoutes } from "./app/routes/invite.routes";
 import { rtcRoutes } from "./app/routes/rtc.routes";
 import { mediaRoutes } from "./app/routes/media.routes";
+import { notificationRoutes } from "./app/routes/notification.routes";
 import { createRealtimeServer } from "./app/realtime/socket";
 import { setupSwagger } from "./swagger/openapi/swagger";
 
@@ -37,6 +38,7 @@ app.use("/invites", inviteRoutes);
 // Config ICE (STUN/TURN) para chamadas WebRTC — público, sem segredos de app.
 app.use("/rtc", rtcRoutes);
 app.use("/media", mediaRoutes);
+app.use("/notifications", notificationRoutes);
 
 // 404 no contrato ApiResponse (evita HTML padrão do Express fora do contrato)
 app.use((_req, res) => {
