@@ -24,10 +24,7 @@ import {
   toMessageDTO,
 } from "./realtime.service";
 import { presence } from "./presence.service";
-import {
-  notifyChannelMessage,
-  roomForUser,
-} from "../services/notifications/notification.service";
+import { notifyChannelMessage } from "../services/notifications/notification.service";
 import {
   createCallRoom,
   storeLastSignal,
