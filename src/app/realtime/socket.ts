@@ -24,6 +24,10 @@ import {
 } from "./realtime.service";
 import { presence } from "./presence.service";
 import {
+  notifyChannelMessage,
+  roomForUser,
+} from "../services/notifications/notification.service";
+import {
   createCallRoom,
   storeLastSignal,
   clearCallSignals,
@@ -135,6 +139,7 @@ async function attachPresence(socket: Socket): Promise<void> {
   });
 
   try {
+    await socket.join(roomForUser(userId));
     const guildIds = await guildIdsForUser(userId);
     await Promise.all(
       guildIds.map((guildId) => socket.join(roomForGuild(guildId)))
@@ -218,6 +223,12 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
       });
       if (!deduplicated) {
         io.to(roomForChannel(parsed.data.channelId)).emit("message:new", message);
+        void notifyChannelMessage(io, message).catch((err) =>
+          logger.warn(
+            { err, messageId: message.id },
+            "Falha ao disparar notificações da mensagem"
+          )
+        );
       }
       return ack?.({
         ok: true,
