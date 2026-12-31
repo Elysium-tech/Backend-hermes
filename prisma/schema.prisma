@@ -28,6 +28,28 @@ model User {
   messages           Message[]
   reactions          Reaction[]
   passwordResetCodes PasswordResetCode[]
+  pushSubscriptions  PushSubscription[]
+}
+
+/// Inscrições de notificação push por dispositivo/navegador.
+/// `provider = "WEB_PUSH"` usa endpoint + chaves VAPID (p256dh/auth).
+/// `provider = "FCM"` fica reservado para envio via Firebase Cloud Messaging no futuro.
+model PushSubscription {
+  id          String   @id @default(uuid())
+  userId      String
+  provider    String   @default("WEB_PUSH")
+  endpoint    String   @unique
+  p256dh      String?
+  auth        String?
+  deviceToken String?
+  platform    String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 /// Código OTP de recuperação de senha (6 dígitos, uso único).

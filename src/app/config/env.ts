@@ -54,6 +54,11 @@ const envSchema = z.object({
   TURN_URL: z.string().optional(),
   TURN_USERNAME: z.string().optional(),
   TURN_CREDENTIAL: z.string().optional(),
+
+  // Web Push (VAPID) — notificações em segundo plano no navegador/PWA
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  VAPID_SUBJECT: z.string().default("mailto:no-reply@hermes.elysiummcz.qd.je"),
 });
 
 export const env = envSchema.parse(process.env);
