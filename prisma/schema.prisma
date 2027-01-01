@@ -90,6 +90,7 @@ model Session {
 model Guild {
   id          String   @id @default(uuid())
   name        String
+  slug        String   @unique
   description String?
   iconUrl     String?
   ownerId     String

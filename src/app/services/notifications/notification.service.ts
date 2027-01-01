@@ -124,7 +124,7 @@ export function buildMessageNotificationPayload(
     id: string;
     name: string;
     guildId: string;
-    guild: { name: string; iconUrl: string | null };
+    guild: { name: string; iconUrl: string | null; slug: string };
   }
 ): MessageNotificationPayload {
   return {
@@ -141,7 +141,7 @@ export function buildMessageNotificationPayload(
     authorAvatarUrl: message.authorAvatarUrl ?? null,
     content: message.content,
     kind: message.kind,
-    url: `/servers/${channel.guildId}/${channel.id}`,
+    url: `/servers/${channel.guild.slug}/${channel.id}`,
     createdAt: message.createdAt,
   };
 }
@@ -156,7 +156,7 @@ export async function notifyChannelMessage(
       id: true,
       name: true,
       guildId: true,
-      guild: { select: { name: true, iconUrl: true } },
+      guild: { select: { name: true, iconUrl: true, slug: true } },
       members: {
         select: {
           userId: true,

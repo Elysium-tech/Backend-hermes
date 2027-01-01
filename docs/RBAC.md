@@ -50,19 +50,28 @@ Definições em `src/app/permissions/index.ts` (`ROLE_PERMISSIONS`, `hasPermissi
 
 | Método | Rota | Permissão | Descrição |
 | --- | --- | --- | --- |
-| `GET` | `/guilds` | autenticado | Lista guilds do usuário com `role` e `permissions` do solicitante |
-| `PATCH` | `/guilds/:id` | `guild:update` | Atualiza nome/descrição/ícone |
-| `DELETE` | `/guilds/:id` | `guild:delete` | Apaga o servidor |
-| `GET` | `/guilds/:id/members` | membro | Lista membros do servidor com papel |
-| `PATCH` | `/guilds/:id/owner` | `guild:transfer_ownership` | Transfere propriedade (`{ userId }`) |
-| `PATCH` | `/guilds/:id/members/:userId` | `member:role` | Altera papel (`{ role: ADMIN\|MODERATOR\|MEMBER }`) |
-| `DELETE` | `/guilds/:id/members/:userId` | `member:remove` | Remove membro do servidor e dos canais |
+| `GET` | `/guilds` | autenticado | Lista guilds do usuário com `slug`, `role` e `permissions` do solicitante |
+| `GET` | `/guilds/:idOrSlug` | membro | Carrega dados do servidor com `slug`, `role` e `permissions` |
+| `PATCH` | `/guilds/:idOrSlug` | `guild:update` | Atualiza nome/descrição/ícone e opcionalmente `slug` |
+| `DELETE` | `/guilds/:idOrSlug` | `guild:delete` | Apaga o servidor |
+| `GET` | `/guilds/:idOrSlug/members` | membro | Lista membros do servidor com papel |
+| `PATCH` | `/guilds/:idOrSlug/owner` | `guild:transfer_ownership` | Transfere propriedade (`{ userId }`) |
+| `PATCH` | `/guilds/:idOrSlug/members/:userId` | `member:role` | Altera papel (`{ role: ADMIN\|MODERATOR\|MEMBER }`) |
+| `DELETE` | `/guilds/:idOrSlug/members/:userId` | `member:remove` | Remove membro do servidor e dos canais |
 | `PATCH` | `/channels/:id` | `channel:update` | Atualiza nome/tópico do canal |
 | `DELETE` | `/channels/:id` | `channel:delete` | Remove canal |
 | `POST` | `/channels/:id/members` | `member:add` | Adiciona membro ao canal (respeita hierarquia) |
-| `POST` | `/guilds/:id/invites` | `invite:create` | Cria convite |
+| `GET` | `/guilds/:idOrSlug/invites` | `invite:create` | Lista convites do servidor com `guildSlug` |
+| `POST` | `/guilds/:idOrSlug/invites` | `invite:create` | Cria convite com `guildSlug` |
 | `PATCH` | `/channels/:channelId/messages/:messageId` | autor | Edita mensagem de texto e define `editedAt` |
 | `DELETE` | `/channels/:channelId/messages/:messageId` | autor ou `message:delete_any` | Apaga mensagem com soft delete (`deletedAt`/`deletedById`) |
+
+### Slugs de servidor
+
+- Formato: `^[a-z0-9]+(?:-[a-z0-9]+)*$`, entre 2 e 50 caracteres, sem slug reservado.
+- Gerado automaticamente no `POST /guilds` a partir do nome; colisões recebem sufixo `-2`, `-3` etc.
+- Pode ser editado via `PATCH /guilds/:idOrSlug` no campo opcional `slug` (conflito retorna 409).
+- Todas as rotas de guild aceitam tanto o UUID (`id`) quanto o `slug`; o UUID segue disponível por compatibilidade.
 
 ## Eventos Socket.IO
 
@@ -71,7 +80,7 @@ Emitidos nas rooms `guild:{guildId}` (e `user:{userId}` na remoção):
 - `guild:owner-transferred` → `{ guildId, previousOwnerId, newOwnerId, previousOwnerRole, newOwnerRole }`
 - `guild:member-updated` → `{ guildId, userId, role }`
 - `guild:member-removed` → `{ guildId, userId }`
-- `guild:updated` → `{ id, guildId, name, description, iconUrl, guild }`
+- `guild:updated` → `{ id, guildId, slug, name, description, iconUrl, guild }`
 - `guild:deleted` → `{ id, guildId }`
 
 Eventos de mensagens na room `channel:{channelId}`:
