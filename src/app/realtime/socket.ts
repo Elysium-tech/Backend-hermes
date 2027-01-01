@@ -391,6 +391,12 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
           error: "Nenhuma call ativa neste canal",
         });
       }
+      if (to !== "*" && !findCallParticipantByUser(room, to)) {
+        logger.warn(
+          { room, from, to, type },
+          "call:signal para destinatário que não está no roster da call",
+        );
+      }
       const signal: CallSignal = { from, to, type, data };
       storeLastSignal(signal);
       // Entrega aos outros peers da room (exceto o remetente).
