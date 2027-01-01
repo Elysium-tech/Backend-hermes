@@ -111,9 +111,30 @@ export const guildSlugSchema = z
   )
   .refine((value) => !isReservedGuildSlug(value), "Este slug é reservado");
 
+export const guildIconUrlSchema = z
+  .union([z.string(), z.null()])
+  .transform((value) => {
+    if (value === null) return null;
+    const trimmed = value.trim();
+    return trimmed === "" ? null : trimmed;
+  })
+  .refine((value) => value === null || value.length <= 500, {
+    message: "URL da imagem deve ter no máximo 500 caracteres",
+  })
+  .refine((value) => {
+    if (value === null) return true;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }, "URL da imagem deve ser http(s) válida");
+
 export const createGuildSchema = z.object({
   name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
   description: z.string().max(500).optional(),
+  iconUrl: guildIconUrlSchema.optional(),
 });
 
 export type CreateGuildInput = z.infer<typeof createGuildSchema>;
@@ -158,7 +179,7 @@ export const updateGuildSchema = z
     name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50).optional(),
     slug: guildSlugSchema.optional(),
     description: z.string().max(500).optional(),
-    iconUrl: z.string().max(500).optional(),
+    iconUrl: guildIconUrlSchema.optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "Informe ao menos um campo para atualizar",

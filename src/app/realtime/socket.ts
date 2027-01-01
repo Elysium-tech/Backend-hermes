@@ -28,6 +28,7 @@ import { presence } from "./presence.service";
 import { notifyChannelMessage } from "../services/notifications/notification.service";
 import {
   createCallRoom,
+  getCallStartedAt,
   storeLastSignal,
   clearCallSignals,
   joinCallParticipant,
@@ -290,6 +291,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         guildId,
         channelId,
         participants: listCallParticipants(room),
+        startedAt: getCallStartedAt(room),
       });
   }
 
@@ -353,6 +355,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         room: identity.room,
         guildId,
         channelId,
+        startedAt: getCallStartedAt(identity.room),
         participants: listCallParticipants(identity.room),
         chat: listCallChatMessages(identity.room),
       });
@@ -387,6 +390,12 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
           ok: false,
           error: "Nenhuma call ativa neste canal",
         });
+      }
+      if (to !== "*" && !findCallParticipantByUser(room, to)) {
+        logger.warn(
+          { room, from, to, type },
+          "call:signal para destinatário que não está no roster da call",
+        );
       }
       const signal: CallSignal = { from, to, type, data };
       storeLastSignal(signal);
