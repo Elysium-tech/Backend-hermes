@@ -5,7 +5,9 @@ import { SchemaValidationError } from "../@types/errors/schema-validation-error"
 import {
   addMemberSchema,
   createChannelSchema,
+  editMessageBodySchema,
   historyQuerySchema,
+  markChannelReadSchema,
   postMessageBodySchema,
   updateChannelSchema,
 } from "../realtime/realtime.schema";
@@ -13,12 +15,17 @@ import {
   addChannelMember,
   createChannel,
   deleteChannel,
+  deleteChannelMessage,
+  editChannelMessage,
   listChannelMembers,
   listChannelMessages,
+  markChannelRead,
+  notifyChannelUnread,
   sendChannelMessage,
   updateChannel,
 } from "../realtime/realtime.service";
 import { emitToGuild } from "../realtime/socket";
+import { emitChannelEvent, emitUserEvent } from "../realtime/events";
 
 export const channelRoutes = Router();
 
@@ -112,6 +119,30 @@ channelRoutes.get(
   }
 );
 
+// POST /channels/:id/read — marca o canal como lido e zera unread/mention.
+channelRoutes.post(
+  "/:id/read",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = markChannelReadSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        throw new SchemaValidationError(
+          parsed.error.issues[0]?.message || "Dados inválidos"
+        );
+      }
+      const channelId = req.params.id as string;
+      const result = await markChannelRead(req.user!.id, channelId, parsed.data);
+      emitUserEvent(req.user!.id, "channel:read", result);
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(result, "Canal marcado como lido"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // POST /channels/:id/messages — fallback REST do frontend (sem emit socket).
 // Mesma validação zod e idempotência clientMessageId do message:send.
 channelRoutes.post(
@@ -131,7 +162,9 @@ channelRoutes.post(
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
         audio: parsed.data.audio,
+        replyToId: parsed.data.replyToId,
       });
+      if (!deduplicated) void notifyChannelUnread(req.params.id as string).catch(() => undefined);
       const status = deduplicated ? 200 : 201;
       return res
         .status(status)
@@ -142,6 +175,57 @@ channelRoutes.post(
             status
           )
         );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.patch(
+  "/:id/messages/:messageId",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = editMessageBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new SchemaValidationError(
+          parsed.error.issues[0]?.message || "Dados inválidos"
+        );
+      }
+      const channelId = req.params.id as string;
+      const message = await editChannelMessage({
+        channelId,
+        messageId: req.params.messageId as string,
+        userId: req.user!.id,
+        content: parsed.data.content,
+      });
+      emitChannelEvent(channelId, "message:updated", message);
+      void notifyChannelUnread(channelId).catch(() => undefined);
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(message, "Mensagem atualizada"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.delete(
+  "/:id/messages/:messageId",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const channelId = req.params.id as string;
+      const message = await deleteChannelMessage({
+        channelId,
+        messageId: req.params.messageId as string,
+        userId: req.user!.id,
+      });
+      emitChannelEvent(channelId, "message:deleted", message);
+      void notifyChannelUnread(channelId).catch(() => undefined);
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(message, "Mensagem apagada"));
     } catch (err) {
       next(err);
     }

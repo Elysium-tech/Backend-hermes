@@ -20,6 +20,7 @@ import {
 } from "./realtime.schema";
 import {
   assertChannelMembership,
+  notifyChannelUnread,
   sendChannelMessage,
   toMessageDTO,
 } from "./realtime.service";
@@ -223,9 +224,13 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
         audio: parsed.data.audio,
+        replyToId: parsed.data.replyToId,
       });
       if (!deduplicated) {
         io.to(roomForChannel(parsed.data.channelId)).emit("message:new", message);
+        void notifyChannelUnread(parsed.data.channelId).catch((err) =>
+          logger.warn({ err, channelId: parsed.data.channelId }, "Falha ao atualizar contadores de unread")
+        );
         void notifyChannelMessage(io, message).catch((err) =>
           logger.warn(
             { err, messageId: message.id },
