@@ -30,6 +30,7 @@ model User {
   reactions          Reaction[]
   passwordResetCodes PasswordResetCode[]
   pushSubscriptions  PushSubscription[]
+  channelReads       ChannelRead[]
 }
 
 /// Inscrições de notificação push por dispositivo/navegador.
@@ -131,6 +132,7 @@ model Channel {
   guild    Guild           @relation(fields: [guildId], references: [id], onDelete: Cascade)
   members  ChannelMember[]
   messages Message[]
+  reads    ChannelRead[]
 
   @@index([guildId])
 }
@@ -149,6 +151,20 @@ model ChannelMember {
   @@index([userId])
 }
 
+/// Último ponto lido de um usuário em um canal (unread/mention badges).
+model ChannelRead {
+  channelId         String
+  userId            String
+  lastReadAt        DateTime @default(now())
+  lastReadMessageId String?
+
+  channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([channelId, userId])
+  @@index([userId])
+}
+
 model Message {
   id              String   @id @default(uuid())
   channelId       String
@@ -158,14 +174,21 @@ model Message {
   kind            String   @default("TEXT")
   audioUrl        String?
   audioDurationMs Int?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  editedAt        DateTime?
+  deletedAt       DateTime?
+  deletedById     String?
+  replyToId       String?
 
   channel   Channel    @relation(fields: [channelId], references: [id], onDelete: Cascade)
   author    User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  replyTo   Message?   @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[]  @relation("MessageReplies")
   reactions Reaction[]
 
   @@index([channelId, createdAt])
+  @@index([replyToId])
 }
 
 model Reaction {

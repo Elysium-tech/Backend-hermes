@@ -30,6 +30,7 @@ export const PERMISSIONS = {
   MEMBER_REMOVE: "member:remove",
   MEMBER_ROLE: "member:role",
   INVITE_CREATE: "invite:create",
+  MESSAGE_DELETE_ANY: "message:delete_any",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -43,6 +44,7 @@ const ADMIN_PERMISSIONS: Permission[] = [
   PERMISSIONS.MEMBER_REMOVE,
   PERMISSIONS.MEMBER_ROLE,
   PERMISSIONS.INVITE_CREATE,
+  PERMISSIONS.MESSAGE_DELETE_ANY,
 ];
 
 /** Matriz papel → permissões. ADMIN gerencia o servidor, mas não transfere nem apaga. */
