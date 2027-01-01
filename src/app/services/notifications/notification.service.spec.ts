@@ -74,7 +74,7 @@ describe("notification.service", () => {
       id: "ch-1",
       name: "geral",
       guildId: "guild-1",
-      guild: { name: "Elysium", iconUrl: "https://cdn.example/guild.png" },
+      guild: { name: "Elysium", iconUrl: "https://cdn.example/guild.png", slug: "elysium" },
     });
 
     expect(payload).toEqual({
@@ -90,7 +90,7 @@ describe("notification.service", () => {
       authorAvatarUrl: "https://cdn.example/avatar.png",
       content: "Olá pessoal!",
       kind: "TEXT",
-      url: "/servers/guild-1/ch-1",
+      url: "/servers/elysium/ch-1",
       createdAt: "2026-12-31T15:00:00.000Z",
     });
   });
@@ -104,7 +104,7 @@ describe("notification.service", () => {
       id: "ch-1",
       name: "geral",
       guildId: "guild-1",
-      guild: { name: "Elysium", iconUrl: null },
+      guild: { name: "Elysium", iconUrl: null, slug: "elysium" },
       members: [
         { userId: "user-author", user: { status: "ONLINE" } },
         { userId: "user-dnd", user: { status: "DO_NOT_DISTURB" } },
@@ -123,7 +123,7 @@ describe("notification.service", () => {
       expect.objectContaining({
         authorDisplayName: "Jonas",
         authorAvatarUrl: "https://cdn.example/avatar.png",
-        url: "/servers/guild-1/ch-1",
+        url: "/servers/elysium/ch-1",
       })
     );
     expect(prismaMock.pushSubscription.findMany).not.toHaveBeenCalled();
@@ -139,7 +139,7 @@ describe("notification.service", () => {
       id: "ch-1",
       name: "geral",
       guildId: "guild-1",
-      guild: { name: "Elysium", iconUrl: null },
+      guild: { name: "Elysium", iconUrl: null, slug: "elysium" },
       members: [{ userId: "user-ok", user: { status: "OFFLINE" } }],
     });
     prismaMock.pushSubscription.findMany.mockResolvedValue([

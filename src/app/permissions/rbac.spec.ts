@@ -626,13 +626,18 @@ describe("listGuildMembers", () => {
 
 describe("createGuild", () => {
   it("cria GuildMember OWNER e ChannelMember OWNER na mesma transação", async () => {
-    vi.mocked(prisma.guild.create).mockResolvedValue({ id: "g-1", ownerId: "owner-1" } as any);
+    vi.mocked(prisma.guild.findUnique).mockReset();
+    vi.mocked(prisma.guild.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.guild.create).mockResolvedValue({ id: "g-1", ownerId: "owner-1", slug: "novo" } as any);
     vi.mocked(prisma.channel.create).mockResolvedValue({ id: "ch-1" } as any);
     vi.mocked(prisma.guildMember.create).mockResolvedValue({} as any);
     vi.mocked(prisma.channelMember.create).mockResolvedValue({} as any);
 
     await createGuild("owner-1", { name: "Novo" });
 
+    expect(prisma.guild.create).toHaveBeenCalledWith({
+      data: { name: "Novo", slug: "novo", description: undefined, ownerId: "owner-1" },
+    });
     expect(prisma.guildMember.create).toHaveBeenCalledWith({
       data: { guildId: "g-1", userId: "owner-1", role: "OWNER" },
     });
