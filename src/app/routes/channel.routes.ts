@@ -5,6 +5,7 @@ import { SchemaValidationError } from "../@types/errors/schema-validation-error"
 import {
   addMemberSchema,
   createChannelSchema,
+  editMessageBodySchema,
   historyQuerySchema,
   postMessageBodySchema,
   updateChannelSchema,
@@ -13,12 +14,15 @@ import {
   addChannelMember,
   createChannel,
   deleteChannel,
+  deleteChannelMessage,
+  editChannelMessage,
   listChannelMembers,
   listChannelMessages,
   sendChannelMessage,
   updateChannel,
 } from "../realtime/realtime.service";
 import { emitToGuild } from "../realtime/socket";
+import { emitChannelEvent } from "../realtime/events";
 
 export const channelRoutes = Router();
 
@@ -142,6 +146,55 @@ channelRoutes.post(
             status
           )
         );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.patch(
+  "/:id/messages/:messageId",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = editMessageBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw new SchemaValidationError(
+          parsed.error.issues[0]?.message || "Dados inválidos"
+        );
+      }
+      const channelId = req.params.id as string;
+      const message = await editChannelMessage({
+        channelId,
+        messageId: req.params.messageId as string,
+        userId: req.user!.id,
+        content: parsed.data.content,
+      });
+      emitChannelEvent(channelId, "message:updated", message);
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(message, "Mensagem atualizada"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+channelRoutes.delete(
+  "/:id/messages/:messageId",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const channelId = req.params.id as string;
+      const message = await deleteChannelMessage({
+        channelId,
+        messageId: req.params.messageId as string,
+        userId: req.user!.id,
+      });
+      emitChannelEvent(channelId, "message:deleted", message);
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(message, "Mensagem apagada"));
     } catch (err) {
       next(err);
     }

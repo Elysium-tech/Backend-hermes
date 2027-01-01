@@ -19,6 +19,10 @@ function userRoom(userId: string): string {
   return `user:${userId}`;
 }
 
+function channelRoom(channelId: string): string {
+  return `channel:${channelId}`;
+}
+
 export function emitGuildEvent(
   guildId: string,
   event: string,
@@ -33,6 +37,14 @@ export function emitUserEvent(
   payload: unknown
 ): void {
   realtimeIO?.to(userRoom(userId)).emit(event, payload);
+}
+
+export function emitChannelEvent(
+  channelId: string,
+  event: string,
+  payload: unknown
+): void {
+  realtimeIO?.to(channelRoom(channelId)).emit(event, payload);
 }
 
 /** Remove os sockets do usuário da room da guild (ex.: membro removido). */

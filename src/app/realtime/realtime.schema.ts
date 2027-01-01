@@ -60,6 +60,17 @@ export const postMessageBodySchema = z
 
 export type PostMessageBody = z.infer<typeof postMessageBodySchema>;
 
+/** Corpo do PATCH /channels/:id/messages/:messageId — edição de mensagem de texto. */
+export const editMessageBodySchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, "Conteúdo é obrigatório")
+    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
+});
+
+export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
+
 export const joinChannelSchema = z.object({
   channelId: z.string().min(1, "channelId é obrigatório"),
 });

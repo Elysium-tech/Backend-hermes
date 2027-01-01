@@ -5,6 +5,7 @@ import { ApiError } from "../@types/api/api-error";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
 import { NotFoundError } from "../@types/errors/not-found-error";
 import { ValidationError } from "../@types/errors/validation-error";
+import { ConflictError } from "../@types/errors/conflict-error";
 import { presence } from "./presence.service";
 import {
   PERMISSIONS,
@@ -35,6 +36,13 @@ export interface AuthContext {
   userId: string;
 }
 
+const MESSAGE_AUTHOR_SELECT = {
+  displayName: true,
+  username: true,
+  avatarUrl: true,
+  nameColor: true,
+} as const;
+
 export function toMessageDTO(message: {
   id: string;
   channelId: string;
@@ -46,6 +54,9 @@ export function toMessageDTO(message: {
   audioDurationMs?: number | null;
   createdAt: Date;
   updatedAt: Date;
+  editedAt?: Date | null;
+  deletedAt?: Date | null;
+  deletedById?: string | null;
   author?: {
     displayName: string;
     username: string;
@@ -53,18 +64,23 @@ export function toMessageDTO(message: {
     nameColor?: string | null;
   } | null;
 }) {
-  const audioUrl = message.audioUrl ?? null;
+  const deleted = Boolean(message.deletedAt);
+  const audioUrl = deleted ? null : (message.audioUrl ?? null);
   return {
     id: message.id,
     channelId: message.channelId,
     authorId: message.authorId,
     clientMessageId: message.clientMessageId,
-    content: message.content,
+    content: deleted ? "" : message.content,
     kind: message.kind ?? (audioUrl ? "AUDIO" : "TEXT"),
     audioUrl,
-    audioDurationMs: message.audioDurationMs ?? null,
+    audioDurationMs: deleted ? null : (message.audioDurationMs ?? null),
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
+    editedAt: message.editedAt ? message.editedAt.toISOString() : null,
+    deleted,
+    deletedAt: message.deletedAt ? message.deletedAt.toISOString() : null,
+    deletedById: message.deletedById ?? null,
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
     authorAvatarUrl: message.author?.avatarUrl ?? null,
@@ -180,6 +196,85 @@ export async function listChannelMessages(input: {
     messages: ordered.map(toMessageDTO),
     nextCursor: hasMore && ordered.length > 0 ? ordered[0].id : null,
   };
+}
+
+export async function editChannelMessage(input: {
+  channelId: string;
+  messageId: string;
+  userId: string;
+  content: string;
+}): Promise<MessageDTO> {
+  await assertChannelMembership(input.channelId, input.userId);
+
+  const message = await prisma.message.findUnique({
+    where: { id: input.messageId },
+    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+  });
+  if (!message || message.channelId !== input.channelId) {
+    throw new NotFoundError("Mensagem não encontrada");
+  }
+  if (message.deletedAt) {
+    throw new ConflictError("Mensagem apagada não pode ser editada");
+  }
+  if (message.authorId !== input.userId) {
+    throw new ForbiddenError("Você só pode editar suas próprias mensagens");
+  }
+  if ((message.kind ?? "TEXT") !== "TEXT" || message.audioUrl) {
+    throw new ValidationError("Somente mensagens de texto podem ser editadas");
+  }
+
+  const updated = await prisma.message.update({
+    where: { id: input.messageId },
+    data: {
+      content: input.content.trim(),
+      editedAt: new Date(),
+    },
+    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+  });
+  return toMessageDTO(updated);
+}
+
+export async function deleteChannelMessage(input: {
+  channelId: string;
+  messageId: string;
+  userId: string;
+}): Promise<MessageDTO> {
+  await assertChannelMembership(input.channelId, input.userId);
+
+  const message = await prisma.message.findUnique({
+    where: { id: input.messageId },
+    include: {
+      author: { select: MESSAGE_AUTHOR_SELECT },
+      channel: { select: { guildId: true } },
+    },
+  });
+  if (!message || message.channelId !== input.channelId) {
+    throw new NotFoundError("Mensagem não encontrada");
+  }
+  if (message.deletedAt) {
+    return toMessageDTO(message);
+  }
+
+  if (message.authorId !== input.userId) {
+    const { role } = await assertGuildPermission(
+      message.channel.guildId,
+      input.userId,
+      PERMISSIONS.MESSAGE_DELETE_ANY
+    );
+    if (!hasPermission(role, PERMISSIONS.MESSAGE_DELETE_ANY)) {
+      throw new ForbiddenError("Sem permissão para apagar esta mensagem");
+    }
+  }
+
+  const updated = await prisma.message.update({
+    where: { id: input.messageId },
+    data: {
+      deletedAt: new Date(),
+      deletedById: input.userId,
+    },
+    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+  });
+  return toMessageDTO(updated);
 }
 
 export async function listGuildsForUser(userId: string) {
