@@ -46,6 +46,7 @@ export interface CallChatMessage {
 interface CallRoomState {
   guildId: string;
   channelId: string;
+  startedAt: string;
   participants: Map<string, StoredCallParticipant>;
   chat: CallChatMessage[];
 }
@@ -131,11 +132,16 @@ function stateForRoom(room: string, guildId: string, channelId: string): CallRoo
   const state: CallRoomState = {
     guildId,
     channelId,
+    startedAt: new Date().toISOString(),
     participants: new Map(),
     chat: [],
   };
   callRooms.set(room, state);
   return state;
+}
+
+export function getCallStartedAt(room: string): string | null {
+  return callRooms.get(room)?.startedAt ?? null;
 }
 
 /** Deduplica por userId (mesma pessoa em duas abas conta uma vez). */
@@ -202,6 +208,35 @@ export function findCallParticipantByUser(
     if (entry.userId === userId) return toPublicParticipant(entry);
   }
   return null;
+}
+
+export function updateCallParticipantProfile(
+  userId: string,
+  patch: {
+    displayName?: string;
+    avatarUrl?: string | null;
+    color?: string | null;
+  }
+): Array<{ room: string; guildId: string; channelId: string }> {
+  const updatedRooms: Array<{ room: string; guildId: string; channelId: string }> = [];
+  for (const [room, state] of callRooms) {
+    let touched = false;
+    for (const entry of state.participants.values()) {
+      if (entry.userId !== userId) continue;
+      if (patch.displayName !== undefined) entry.displayName = patch.displayName;
+      if (patch.avatarUrl !== undefined) entry.avatarUrl = patch.avatarUrl;
+      if (patch.color !== undefined) entry.color = patch.color;
+      touched = true;
+    }
+    if (touched) {
+      updatedRooms.push({
+        room,
+        guildId: state.guildId,
+        channelId: state.channelId,
+      });
+    }
+  }
+  return updatedRooms;
 }
 
 /** Participantes agrupados por channelId para todos os canais da guild. */

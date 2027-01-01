@@ -1088,6 +1088,7 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
       participants: [
         expect.objectContaining({ userId: "user-1" }),
       ],
+      startedAt: expect.any(String),
     });
   });
 
@@ -1207,6 +1208,7 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
       guildId: "g-1",
       channelId: "ch-1",
       participants: [],
+      startedAt: null,
     });
     expect(listCallParticipants("call:g-1:ch-1")).toEqual([]);
   });
@@ -1223,6 +1225,7 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
       guildId: "g-1",
       channelId: "ch-1",
       participants: [],
+      startedAt: null,
     });
   });
 

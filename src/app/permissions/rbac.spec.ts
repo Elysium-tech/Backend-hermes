@@ -636,7 +636,13 @@ describe("createGuild", () => {
     await createGuild("owner-1", { name: "Novo" });
 
     expect(prisma.guild.create).toHaveBeenCalledWith({
-      data: { name: "Novo", slug: "novo", description: undefined, ownerId: "owner-1" },
+      data: {
+        name: "Novo",
+        slug: "novo",
+        description: undefined,
+        iconUrl: null,
+        ownerId: "owner-1",
+      },
     });
     expect(prisma.guildMember.create).toHaveBeenCalledWith({
       data: { guildId: "g-1", userId: "owner-1", role: "OWNER" },
