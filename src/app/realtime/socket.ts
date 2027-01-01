@@ -223,6 +223,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
         audio: parsed.data.audio,
+        replyToId: parsed.data.replyToId,
       });
       if (!deduplicated) {
         io.to(roomForChannel(parsed.data.channelId)).emit("message:new", message);

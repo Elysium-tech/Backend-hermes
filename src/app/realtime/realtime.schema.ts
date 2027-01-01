@@ -44,6 +44,7 @@ export const sendMessageSchema = z
   .object({
     channelId: z.string().min(1, "channelId é obrigatório"),
     clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    replyToId: z.string().min(1, "replyToId inválido").optional(),
     ...messageContentFields,
   })
   .superRefine(refineTextOrAudio);
@@ -54,6 +55,7 @@ export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export const postMessageBodySchema = z
   .object({
     clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    replyToId: z.string().min(1, "replyToId inválido").optional(),
     ...messageContentFields,
   })
   .superRefine(refineTextOrAudio);

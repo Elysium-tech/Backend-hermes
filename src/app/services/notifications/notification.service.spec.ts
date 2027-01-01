@@ -55,6 +55,7 @@ const sampleMessage: MessageDTO = {
   deleted: false,
   deletedAt: null,
   deletedById: null,
+  replyTo: null,
   authorDisplayName: "Jonas",
   authorUsername: "jonas",
   authorAvatarUrl: "https://cdn.example/avatar.png",

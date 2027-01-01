@@ -6,7 +6,7 @@ vi.mock("../database/prisma", () => ({
     channelMember: { findUnique: vi.fn() },
     guild: { findUnique: vi.fn() },
     guildMember: { findUnique: vi.fn() },
-    message: { findUnique: vi.fn(), update: vi.fn() },
+    message: { create: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
   },
 }));
 
@@ -14,6 +14,7 @@ import { prisma } from "../database/prisma";
 import {
   deleteChannelMessage,
   editChannelMessage,
+  sendChannelMessage,
   toMessageDTO,
 } from "./realtime.service";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
@@ -224,6 +225,75 @@ describe("deleteChannelMessage", () => {
     });
     expect(result.deleted).toBe(true);
     expect(prisma.message.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("sendChannelMessage com replyToId", () => {
+  it("persiste replyToId de mensagem do mesmo canal e retorna preview", async () => {
+    const replyAuthor = { displayName: "Ana", username: "ana", avatarUrl: null, nameColor: "#fff" };
+    vi.mocked(prisma.message.findUnique).mockResolvedValue({
+      id: "msg-original",
+      channelId: "ch-1",
+    } as any);
+    vi.mocked(prisma.message.create).mockResolvedValue({
+      ...baseMessage,
+      id: "msg-reply",
+      content: "resposta",
+      replyToId: "msg-original",
+      replyTo: { ...baseMessage, id: "msg-original", content: "contexto", author: replyAuthor },
+      author,
+    } as any);
+
+    const result = await sendChannelMessage({
+      channelId: "ch-1",
+      authorId: "user-author",
+      content: "resposta",
+      clientMessageId: "client-reply",
+      replyToId: "msg-original",
+    });
+
+    expect(prisma.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ replyToId: "msg-original" }),
+      })
+    );
+    expect(result.message.replyTo).toMatchObject({
+      id: "msg-original",
+      content: "contexto",
+      authorDisplayName: "Ana",
+      deleted: false,
+    });
+  });
+
+  it("rejeita replyToId de outro canal", async () => {
+    vi.mocked(prisma.message.findUnique).mockResolvedValue({
+      id: "msg-outro",
+      channelId: "ch-2",
+    } as any);
+    await expect(
+      sendChannelMessage({
+        channelId: "ch-1",
+        authorId: "user-author",
+        content: "resposta",
+        clientMessageId: "client-reply",
+        replyToId: "msg-outro",
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  it("preview de resposta apagada não vaza o conteúdo original", () => {
+    const dto = toMessageDTO({
+      ...baseMessage,
+      replyTo: {
+        id: "msg-original",
+        authorId: "user-ana",
+        content: "segredo",
+        deletedAt: new Date(),
+        author: { displayName: "Ana", username: "ana" },
+      },
+    });
+    expect(dto.replyTo).toMatchObject({ id: "msg-original", content: "", deleted: true });
   });
 });
 

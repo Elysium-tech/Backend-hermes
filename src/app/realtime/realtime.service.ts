@@ -43,6 +43,23 @@ const MESSAGE_AUTHOR_SELECT = {
   nameColor: true,
 } as const;
 
+type MessageAuthorRow = {
+  displayName: string;
+  username: string;
+  avatarUrl?: string | null;
+  nameColor?: string | null;
+} | null;
+
+type ReplyRow = {
+  id: string;
+  authorId: string;
+  content: string;
+  kind?: string | null;
+  audioUrl?: string | null;
+  deletedAt?: Date | null;
+  author?: MessageAuthorRow;
+} | null;
+
 export function toMessageDTO(message: {
   id: string;
   channelId: string;
@@ -57,15 +74,13 @@ export function toMessageDTO(message: {
   editedAt?: Date | null;
   deletedAt?: Date | null;
   deletedById?: string | null;
-  author?: {
-    displayName: string;
-    username: string;
-    avatarUrl?: string | null;
-    nameColor?: string | null;
-  } | null;
+  replyTo?: ReplyRow;
+  author?: MessageAuthorRow;
 }) {
   const deleted = Boolean(message.deletedAt);
   const audioUrl = deleted ? null : (message.audioUrl ?? null);
+  const reply = message.deletedAt ? null : (message.replyTo ?? null);
+  const replyDeleted = Boolean(reply?.deletedAt);
   return {
     id: message.id,
     channelId: message.channelId,
@@ -81,6 +96,19 @@ export function toMessageDTO(message: {
     deleted,
     deletedAt: message.deletedAt ? message.deletedAt.toISOString() : null,
     deletedById: message.deletedById ?? null,
+    replyTo: reply
+      ? {
+          id: reply.id,
+          authorId: reply.authorId,
+          authorDisplayName: reply.author?.displayName ?? null,
+          authorUsername: reply.author?.username ?? null,
+          authorAvatarUrl: reply.author?.avatarUrl ?? null,
+          authorColor: reply.author?.nameColor ?? null,
+          content: replyDeleted ? "" : reply.content,
+          kind: reply.kind ?? (reply.audioUrl ? "AUDIO" : "TEXT"),
+          deleted: replyDeleted,
+        }
+      : null,
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
     authorAvatarUrl: message.author?.avatarUrl ?? null,
@@ -89,6 +117,13 @@ export function toMessageDTO(message: {
 }
 
 export type MessageDTO = ReturnType<typeof toMessageDTO>;
+
+const MESSAGE_QUERY_INCLUDE = {
+  author: { select: MESSAGE_AUTHOR_SELECT },
+  replyTo: {
+    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+  },
+} as const;
 
 export async function assertChannelMembership(
   channelId: string,
@@ -116,8 +151,20 @@ export async function sendChannelMessage(input: {
   content: string;
   clientMessageId: string;
   audio?: AudioAttachmentInput;
+  replyToId?: string | null;
 }): Promise<{ message: MessageDTO; deduplicated: boolean }> {
   await assertChannelMembership(input.channelId, input.authorId);
+
+  const replyToId = input.replyToId?.trim() || null;
+  if (replyToId) {
+    const replied = await prisma.message.findUnique({
+      where: { id: replyToId },
+      select: { id: true, channelId: true },
+    });
+    if (!replied || replied.channelId !== input.channelId) {
+      throw new ValidationError("Mensagem respondida não encontrada neste canal");
+    }
+  }
 
   try {
     const created = await prisma.message.create({
@@ -129,10 +176,9 @@ export async function sendChannelMessage(input: {
         kind: input.audio ? "AUDIO" : "TEXT",
         audioUrl: input.audio?.url ?? null,
         audioDurationMs: input.audio?.durationMs ?? null,
+        replyToId,
       },
-      include: {
-        author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-      },
+      include: MESSAGE_QUERY_INCLUDE,
     });
     return { message: toMessageDTO(created), deduplicated: false };
   } catch (err) {
@@ -142,9 +188,7 @@ export async function sendChannelMessage(input: {
     ) {
       const existing = await prisma.message.findUnique({
         where: { clientMessageId: input.clientMessageId },
-        include: {
-          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-        },
+        include: MESSAGE_QUERY_INCLUDE,
       });
       if (existing) {
         return { message: toMessageDTO(existing), deduplicated: true };
@@ -182,9 +226,7 @@ export async function listChannelMessages(input: {
     },
     orderBy: { createdAt: "desc" },
     take: limit + 1,
-    include: {
-      author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-    },
+    include: MESSAGE_QUERY_INCLUDE,
   });
 
   const hasMore = rows.length > limit;
@@ -208,7 +250,7 @@ export async function editChannelMessage(input: {
 
   const message = await prisma.message.findUnique({
     where: { id: input.messageId },
-    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+    include: MESSAGE_QUERY_INCLUDE,
   });
   if (!message || message.channelId !== input.channelId) {
     throw new NotFoundError("Mensagem não encontrada");
@@ -229,7 +271,7 @@ export async function editChannelMessage(input: {
       content: input.content.trim(),
       editedAt: new Date(),
     },
-    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+    include: MESSAGE_QUERY_INCLUDE,
   });
   return toMessageDTO(updated);
 }
@@ -244,7 +286,7 @@ export async function deleteChannelMessage(input: {
   const message = await prisma.message.findUnique({
     where: { id: input.messageId },
     include: {
-      author: { select: MESSAGE_AUTHOR_SELECT },
+      ...MESSAGE_QUERY_INCLUDE,
       channel: { select: { guildId: true } },
     },
   });
@@ -272,7 +314,7 @@ export async function deleteChannelMessage(input: {
       deletedAt: new Date(),
       deletedById: input.userId,
     },
-    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+    include: MESSAGE_QUERY_INCLUDE,
   });
   return toMessageDTO(updated);
 }

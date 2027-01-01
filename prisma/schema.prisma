@@ -163,12 +163,16 @@ model Message {
   editedAt        DateTime?
   deletedAt       DateTime?
   deletedById     String?
+  replyToId       String?
 
   channel   Channel    @relation(fields: [channelId], references: [id], onDelete: Cascade)
   author    User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  replyTo   Message?   @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies   Message[]  @relation("MessageReplies")
   reactions Reaction[]
 
   @@index([channelId, createdAt])
+  @@index([replyToId])
 }
 
 model Reaction {
