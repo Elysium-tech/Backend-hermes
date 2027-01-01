@@ -49,6 +49,7 @@ const sampleMessage: MessageDTO = {
   kind: "TEXT",
   audioUrl: null,
   audioDurationMs: null,
+  attachments: [],
   createdAt: "2026-12-31T15:00:00.000Z",
   updatedAt: "2026-12-31T15:00:00.000Z",
   editedAt: null,

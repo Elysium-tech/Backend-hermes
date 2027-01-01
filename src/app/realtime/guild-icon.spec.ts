@@ -54,10 +54,11 @@ describe("Guild iconUrl (Item 1)", () => {
     vi.clearAllMocks();
   });
 
-  it("createGuildSchema aceita URL http/https válida, vazio/null e rejeita protocolos inválidos", () => {
+  it("createGuildSchema aceita /media/image/<uuid> válido, vazio/null e rejeita URLs externas", () => {
+    const validPath = "/media/image/11111111-2222-3333-4444-555555555555.png";
     expect(
-      createGuildSchema.parse({ name: "Hermes", iconUrl: " https://cdn.example/icon.png " }),
-    ).toEqual({ name: "Hermes", iconUrl: "https://cdn.example/icon.png" });
+      createGuildSchema.parse({ name: "Hermes", iconUrl: ` ${validPath} ` }),
+    ).toEqual({ name: "Hermes", iconUrl: validPath });
 
     expect(createGuildSchema.parse({ name: "Hermes", iconUrl: "   " })).toEqual({
       name: "Hermes",
@@ -70,32 +71,28 @@ describe("Guild iconUrl (Item 1)", () => {
     });
 
     expect(
+      createGuildSchema.safeParse({ name: "Hermes", iconUrl: "https://cdn.example/icon.png" })
+        .success,
+    ).toBe(false);
+    expect(
       createGuildSchema.safeParse({ name: "Hermes", iconUrl: "javascript:alert(1)" }).success,
     ).toBe(false);
     expect(
       createGuildSchema.safeParse({ name: "Hermes", iconUrl: "data:image/png;base64,abc" })
         .success,
     ).toBe(false);
-    expect(createGuildSchema.safeParse({ name: "Hermes", iconUrl: "nao-e-url" }).success).toBe(
-      false,
-    );
-    expect(
-      createGuildSchema.safeParse({
-        name: "Hermes",
-        iconUrl: `https://example.com/${"a".repeat(500)}`,
-      }).success,
-    ).toBe(false);
   });
 
-  it("updateGuildSchema aceita atualização e remoção (null / vazio) de iconUrl", () => {
-    expect(updateGuildSchema.parse({ iconUrl: "http://localhost:8080/logo.webp" })).toEqual({
-      iconUrl: "http://localhost:8080/logo.webp",
+  it("updateGuildSchema aceita atualização de /media/image/<uuid> e remoção (null / vazio)", () => {
+    const validWebp = "/media/image/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.webp";
+    expect(updateGuildSchema.parse({ iconUrl: validWebp })).toEqual({
+      iconUrl: validWebp,
     });
     expect(updateGuildSchema.parse({ iconUrl: "" })).toEqual({ iconUrl: null });
     expect(updateGuildSchema.parse({ iconUrl: null })).toEqual({ iconUrl: null });
-    expect(updateGuildSchema.safeParse({ iconUrl: "ftp://example.com/a.png" }).success).toBe(
-      false,
-    );
+    expect(
+      updateGuildSchema.safeParse({ iconUrl: "https://example.com/a.png" }).success,
+    ).toBe(false);
   });
 
   it("createGuild persiste iconUrl quando informado", async () => {

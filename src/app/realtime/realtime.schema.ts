@@ -9,6 +9,10 @@ import {
 
 const AUDIO_URL_PATTERN =
   /^\/media\/audio\/[a-f0-9-]{36}\.(webm|ogg|m4a|mp3|wav)$/;
+export const IMAGE_URL_PATTERN =
+  /^\/media\/image\/[a-f0-9-]{36}\.(jpg|png|gif|webp)$/;
+export const VIDEO_URL_PATTERN =
+  /^\/media\/video\/[a-f0-9-]{36}\.(mp4|webm|mov)$/;
 
 export const audioAttachmentSchema = z.object({
   url: z
@@ -24,15 +28,52 @@ export const audioAttachmentSchema = z.object({
 
 export type AudioAttachmentInput = z.infer<typeof audioAttachmentSchema>;
 
+export const mediaAttachmentSchema = z
+  .object({
+    type: z.enum(["IMAGE", "VIDEO"]),
+    url: z.string().min(1, "URL do anexo é obrigatória"),
+    mimeType: z.string().min(1).max(100),
+    size: z.coerce.number().int().positive("Tamanho de anexo inválido"),
+    width: z.coerce.number().int().positive().max(20_000).optional().nullable(),
+    height: z.coerce.number().int().positive().max(20_000).optional().nullable(),
+    durationMs: z.coerce
+      .number()
+      .int()
+      .positive()
+      .max(7_200_000)
+      .optional()
+      .nullable(),
+  })
+  .superRefine((data, ctx) => {
+    const valid =
+      data.type === "IMAGE"
+        ? IMAGE_URL_PATTERN.test(data.url)
+        : VIDEO_URL_PATTERN.test(data.url);
+    if (!valid) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Referência de mídia inválida",
+        path: ["url"],
+      });
+    }
+  });
+
+export type MediaAttachmentInput = z.infer<typeof mediaAttachmentSchema>;
+
 function refineTextOrAudio(
-  data: { content: string; audio?: AudioAttachmentInput },
+  data: {
+    content: string;
+    audio?: AudioAttachmentInput;
+    attachments?: MediaAttachmentInput[];
+  },
   ctx: z.RefinementCtx
 ) {
   const hasText = data.content.trim().length > 0;
-  if (!hasText && !data.audio) {
+  const hasAttachments = Boolean(data.attachments && data.attachments.length > 0);
+  if (!hasText && !data.audio && !hasAttachments) {
     ctx.addIssue({
       code: "custom",
-      message: "Conteúdo ou áudio é obrigatório",
+      message: "Conteúdo, áudio ou mídia é obrigatório",
       path: ["content"],
     });
   }
@@ -44,6 +85,7 @@ const messageContentFields = {
     .max(2000, "Conteúdo deve ter no máximo 2000 caracteres")
     .default(""),
   audio: audioAttachmentSchema.optional(),
+  attachments: z.array(mediaAttachmentSchema).max(4).optional(),
 };
 
 export const sendMessageSchema = z
@@ -118,18 +160,10 @@ export const guildIconUrlSchema = z
     const trimmed = value.trim();
     return trimmed === "" ? null : trimmed;
   })
-  .refine((value) => value === null || value.length <= 500, {
-    message: "URL da imagem deve ter no máximo 500 caracteres",
-  })
-  .refine((value) => {
-    if (value === null) return true;
-    try {
-      const parsed = new URL(value);
-      return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }, "URL da imagem deve ser http(s) válida");
+  .refine(
+    (value) => value === null || IMAGE_URL_PATTERN.test(value),
+    "Imagem do servidor inválida. Envie um arquivo de imagem.",
+  );
 
 export const createGuildSchema = z.object({
   name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),

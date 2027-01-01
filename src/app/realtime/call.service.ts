@@ -29,6 +29,17 @@ interface StoredCallParticipant extends CallParticipant {
   socketId: string;
 }
 
+export interface CallChatAttachment {
+  id: string;
+  type: "IMAGE" | "VIDEO";
+  url: string;
+  mimeType: string;
+  size: number;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+}
+
 export interface CallChatMessage {
   id: string;
   clientMessageId: string;
@@ -37,9 +48,10 @@ export interface CallChatMessage {
   username: string;
   color: string | null;
   content: string;
-  kind: "TEXT" | "AUDIO";
+  kind: "TEXT" | "AUDIO" | "IMAGE" | "VIDEO";
   audioUrl: string | null;
   audioDurationMs: number | null;
+  attachments: CallChatAttachment[];
   createdAt: string;
 }
 
@@ -279,6 +291,15 @@ export function appendCallChatMessage(
     color?: string | null;
     content: string;
     audio?: { url: string; durationMs: number };
+    attachments?: Array<{
+      type: "IMAGE" | "VIDEO";
+      url: string;
+      mimeType: string;
+      size: number;
+      width?: number | null;
+      height?: number | null;
+      durationMs?: number | null;
+    }>;
   }
 ): { message: CallChatMessage; deduplicated: boolean } {
   const state = callRooms.get(room);
@@ -291,6 +312,23 @@ export function appendCallChatMessage(
   if (existing) {
     return { message: existing, deduplicated: true };
   }
+  const attachments: CallChatAttachment[] = (input.attachments ?? []).map((item) => ({
+    id: randomUUID(),
+    type: item.type,
+    url: item.url,
+    mimeType: item.mimeType,
+    size: item.size,
+    width: item.width ?? null,
+    height: item.height ?? null,
+    durationMs: item.durationMs ?? null,
+  }));
+  const kind: CallChatMessage["kind"] = input.audio
+    ? "AUDIO"
+    : attachments.some((item) => item.type === "VIDEO")
+      ? "VIDEO"
+      : attachments.some((item) => item.type === "IMAGE")
+        ? "IMAGE"
+        : "TEXT";
   const message: CallChatMessage = {
     id: randomUUID(),
     clientMessageId: input.clientMessageId,
@@ -298,10 +336,11 @@ export function appendCallChatMessage(
     displayName: input.displayName,
     username: input.username,
     color: input.color ?? null,
-    content: input.audio ? input.content.trim() : input.content,
-    kind: input.audio ? "AUDIO" : "TEXT",
+    content: input.audio || attachments.length > 0 ? input.content.trim() : input.content,
+    kind,
     audioUrl: input.audio?.url ?? null,
     audioDurationMs: input.audio?.durationMs ?? null,
+    attachments,
     createdAt: new Date().toISOString(),
   };
   state.chat.push(message);

@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+const AVATAR_IMAGE_PATH_PATTERN =
+  /^\/media\/image\/[a-f0-9-]{36}\.(jpg|png|gif|webp)$/;
+
 export const updateProfileSchema = z.object({
   displayName: z
     .string()
@@ -12,10 +15,17 @@ export const updateProfileSchema = z.object({
     .optional()
     .nullable(),
   avatarUrl: z
-    .string()
-    .url("URL do avatar inválida")
-    .optional()
-    .nullable(),
+    .union([z.string(), z.null()])
+    .transform((value) => {
+      if (value === null) return null;
+      const trimmed = value.trim();
+      return trimmed === "" ? null : trimmed;
+    })
+    .refine(
+      (value) => value === null || AVATAR_IMAGE_PATH_PATTERN.test(value),
+      "Avatar inválido. Envie um arquivo de imagem."
+    )
+    .optional(),
   nameColor: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Cor inválida (use #RRGGBB)")

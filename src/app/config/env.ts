@@ -48,6 +48,16 @@ const envSchema = z.object({
   OTP_SECRET: z.string().min(16).optional(),
 
   MEDIA_UPLOAD_DIR: z.string().default("uploads"),
+  MEDIA_IMAGE_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(10 * 1024 * 1024),
+  MEDIA_VIDEO_MAX_BYTES: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(50 * 1024 * 1024),
 
   // WebRTC signaling (chamadas)
   STUN_URL: z.string().default("stun:stun.l.google.com:19302"),

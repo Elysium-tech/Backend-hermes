@@ -30,6 +30,7 @@ import type {
   AudioAttachmentInput,
   CreateChannelInput,
   CreateGuildInput,
+  MediaAttachmentInput,
   PresenceStatus,
   TransferOwnershipInput,
   UpdateChannelInput,
@@ -65,6 +66,17 @@ type ReplyRow = {
   author?: MessageAuthorRow;
 } | null;
 
+type MessageAttachmentRow = {
+  id: string;
+  type: string;
+  url: string;
+  mimeType: string;
+  size: number;
+  width?: number | null;
+  height?: number | null;
+  durationMs?: number | null;
+};
+
 export function toMessageDTO(message: {
   id: string;
   channelId: string;
@@ -74,6 +86,7 @@ export function toMessageDTO(message: {
   kind?: string | null;
   audioUrl?: string | null;
   audioDurationMs?: number | null;
+  attachments?: MessageAttachmentRow[];
   createdAt: Date;
   updatedAt: Date;
   editedAt?: Date | null;
@@ -84,17 +97,39 @@ export function toMessageDTO(message: {
 }) {
   const deleted = Boolean(message.deletedAt);
   const audioUrl = deleted ? null : (message.audioUrl ?? null);
+  const attachments = deleted
+    ? []
+    : (message.attachments ?? []).map((item) => ({
+        id: item.id,
+        type: item.type,
+        url: item.url,
+        mimeType: item.mimeType,
+        size: item.size,
+        width: item.width ?? null,
+        height: item.height ?? null,
+        durationMs: item.durationMs ?? null,
+      }));
   const reply = message.deletedAt ? null : (message.replyTo ?? null);
   const replyDeleted = Boolean(reply?.deletedAt);
+  const resolvedKind =
+    message.kind ??
+    (audioUrl
+      ? "AUDIO"
+      : attachments.some((a) => a.type === "VIDEO")
+        ? "VIDEO"
+        : attachments.some((a) => a.type === "IMAGE")
+          ? "IMAGE"
+          : "TEXT");
   return {
     id: message.id,
     channelId: message.channelId,
     authorId: message.authorId,
     clientMessageId: message.clientMessageId,
     content: deleted ? "" : message.content,
-    kind: message.kind ?? (audioUrl ? "AUDIO" : "TEXT"),
+    kind: resolvedKind,
     audioUrl,
     audioDurationMs: deleted ? null : (message.audioDurationMs ?? null),
+    attachments,
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
     editedAt: message.editedAt ? message.editedAt.toISOString() : null,
@@ -125,6 +160,7 @@ export type MessageDTO = ReturnType<typeof toMessageDTO>;
 
 const MESSAGE_QUERY_INCLUDE = {
   author: { select: MESSAGE_AUTHOR_SELECT },
+  attachments: { orderBy: { createdAt: "asc" as const } },
   replyTo: {
     include: { author: { select: MESSAGE_AUTHOR_SELECT } },
   },
@@ -156,6 +192,7 @@ export async function sendChannelMessage(input: {
   content: string;
   clientMessageId: string;
   audio?: AudioAttachmentInput;
+  attachments?: MediaAttachmentInput[];
   replyToId?: string | null;
 }): Promise<{ message: MessageDTO; deduplicated: boolean }> {
   await assertChannelMembership(input.channelId, input.authorId);
@@ -171,16 +208,43 @@ export async function sendChannelMessage(input: {
     }
   }
 
+  const mediaAttachments = input.attachments ?? [];
+  const kind = input.audio
+    ? "AUDIO"
+    : mediaAttachments.some((item) => item.type === "VIDEO")
+      ? "VIDEO"
+      : mediaAttachments.some((item) => item.type === "IMAGE")
+        ? "IMAGE"
+        : "TEXT";
+
   try {
     const created = await prisma.message.create({
       data: {
         channelId: input.channelId,
         authorId: input.authorId,
-        content: input.audio ? input.content.trim() : input.content,
+        content:
+          input.audio || mediaAttachments.length > 0
+            ? input.content.trim()
+            : input.content,
         clientMessageId: input.clientMessageId,
-        kind: input.audio ? "AUDIO" : "TEXT",
+        kind,
         audioUrl: input.audio?.url ?? null,
         audioDurationMs: input.audio?.durationMs ?? null,
+        ...(mediaAttachments.length > 0
+          ? {
+              attachments: {
+                create: mediaAttachments.map((item) => ({
+                  type: item.type,
+                  url: item.url,
+                  mimeType: item.mimeType,
+                  size: item.size,
+                  width: item.width ?? null,
+                  height: item.height ?? null,
+                  durationMs: item.durationMs ?? null,
+                })),
+              },
+            }
+          : {}),
         replyToId,
       },
       include: MESSAGE_QUERY_INCLUDE,
