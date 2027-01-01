@@ -319,6 +319,155 @@ export async function deleteChannelMessage(input: {
   return toMessageDTO(updated);
 }
 
+export interface ChannelUnreadCounts {
+  unreadCount: number;
+  mentionCount: number;
+}
+
+function normalizeMentionKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function contentMentionsIdentifiers(content: string, identifiers: Set<string>): boolean {
+  if (!content || identifiers.size === 0) return false;
+  const pattern = /(^|[^\p{L}\p{N}_])@([\p{L}\p{N}_]{2,30})(?![\p{L}\p{N}_])/gu;
+  for (const match of content.matchAll(pattern)) {
+    const username = match[2];
+    if (username && identifiers.has(normalizeMentionKey(username))) return true;
+  }
+  return false;
+}
+
+/**
+ * Calcula unread/mention por canal para um usuário. O baseline é o último
+ * ChannelRead ou, na ausência dele, o joinedAt do ChannelMember.
+ */
+export async function getChannelUnreadCounts(
+  userId: string,
+  channelIds: string[]
+): Promise<Record<string, ChannelUnreadCounts>> {
+  const result: Record<string, ChannelUnreadCounts> = {};
+  if (channelIds.length === 0) return result;
+
+  const [user, reads, memberships] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { username: true, displayName: true },
+    }),
+    prisma.channelRead.findMany({
+      where: { userId, channelId: { in: channelIds } },
+      select: { channelId: true, lastReadAt: true },
+    }),
+    prisma.channelMember.findMany({
+      where: { userId, channelId: { in: channelIds } },
+      select: { channelId: true, joinedAt: true },
+    }),
+  ]);
+
+  if (!user || memberships.length === 0) return result;
+
+  const identifiers = new Set<string>();
+  if (user.username) identifiers.add(normalizeMentionKey(user.username));
+  if (user.displayName) identifiers.add(normalizeMentionKey(user.displayName));
+
+  const readByChannel = new Map(reads.map((r) => [r.channelId, r.lastReadAt]));
+  const baselineByChannel = new Map<string, Date>();
+  for (const membership of memberships) {
+    baselineByChannel.set(
+      membership.channelId,
+      readByChannel.get(membership.channelId) ?? membership.joinedAt
+    );
+    result[membership.channelId] = { unreadCount: 0, mentionCount: 0 };
+  }
+  if (baselineByChannel.size === 0) return result;
+
+  const minBaseline = new Date(
+    Math.min(...[...baselineByChannel.values()].map((d) => d.getTime()))
+  );
+  const messages = await prisma.message.findMany({
+    where: {
+      channelId: { in: [...baselineByChannel.keys()] },
+      authorId: { not: userId },
+      deletedAt: null,
+      createdAt: { gt: minBaseline },
+    },
+    select: { channelId: true, content: true, createdAt: true },
+  });
+
+  for (const message of messages) {
+    const baseline = baselineByChannel.get(message.channelId);
+    if (!baseline || message.createdAt <= baseline) continue;
+    const entry = result[message.channelId];
+    if (!entry) continue;
+    entry.unreadCount += 1;
+    if (contentMentionsIdentifiers(message.content, identifiers)) {
+      entry.mentionCount += 1;
+    }
+  }
+  return result;
+}
+
+export async function markChannelRead(
+  userId: string,
+  channelId: string,
+  input: { lastReadMessageId?: string } = {}
+): Promise<{ channelId: string; guildId: string } & ChannelUnreadCounts> {
+  await assertChannelMembership(channelId, userId);
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { guildId: true, members: { select: { userId: true } } },
+  });
+  if (!channel) throw new NotFoundError("Canal não encontrado");
+
+  let lastReadAt = new Date();
+  let lastReadMessageId: string | null = null;
+  if (input.lastReadMessageId) {
+    const message = await prisma.message.findUnique({
+      where: { id: input.lastReadMessageId },
+      select: { id: true, channelId: true, createdAt: true },
+    });
+    if (message && message.channelId === channelId) {
+      lastReadAt = message.createdAt;
+      lastReadMessageId = message.id;
+    }
+  }
+
+  await prisma.channelRead.upsert({
+    where: { channelId_userId: { channelId, userId } },
+    create: { channelId, userId, lastReadAt, lastReadMessageId },
+    update: { lastReadAt, lastReadMessageId },
+  });
+
+  return { channelId, guildId: channel.guildId, unreadCount: 0, mentionCount: 0 };
+}
+
+/** Recalcula e envia contadores de unread/mention para os membros do canal. */
+export async function notifyChannelUnread(channelId: string): Promise<void> {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: {
+      id: true,
+      guildId: true,
+      members: { select: { userId: true } },
+    },
+  });
+  if (!channel) return;
+  await Promise.all(
+    channel.members.map(async (member) => {
+      const counts = await getChannelUnreadCounts(member.userId, [channelId]);
+      const entry = counts[channelId] ?? { unreadCount: 0, mentionCount: 0 };
+      emitUserEvent(member.userId, "channel:unread", {
+        channelId,
+        guildId: channel.guildId,
+        ...entry,
+      });
+    })
+  );
+}
+
 export async function listGuildsForUser(userId: string) {
   const guilds = await prisma.guild.findMany({
     where: {
@@ -373,6 +522,9 @@ export async function listGuildsForUser(userId: string) {
     }
   }
 
+  const channelIds = guilds.flatMap((guild) => guild.channels.map((c) => c.id));
+  const unreadByChannel = await getChannelUnreadCounts(userId, channelIds);
+
   return guilds.map((guild) => {
     const role: GuildRole =
       guild.ownerId === userId
@@ -380,6 +532,10 @@ export async function listGuildsForUser(userId: string) {
         : (roleByGuild.get(guild.id) ?? "MEMBER");
     return {
       ...guild,
+      channels: guild.channels.map((channel) => {
+        const counts = unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 };
+        return { ...channel, ...counts };
+      }),
       role,
       permissions: permissionsForRole(role),
     };

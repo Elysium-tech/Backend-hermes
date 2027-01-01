@@ -73,6 +73,12 @@ export const editMessageBodySchema = z.object({
 
 export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
 
+export const markChannelReadSchema = z.object({
+  lastReadMessageId: z.string().min(1).optional(),
+});
+
+export type MarkChannelReadInput = z.infer<typeof markChannelReadSchema>;
+
 export const joinChannelSchema = z.object({
   channelId: z.string().min(1, "channelId é obrigatório"),
 });
