@@ -199,6 +199,7 @@ channelRoutes.patch(
         messageId: req.params.messageId as string,
         userId: req.user!.id,
         content: parsed.data.content,
+        removeAttachmentIds: parsed.data.removeAttachmentIds,
       });
       emitChannelEvent(channelId, "message:updated", message);
       void notifyChannelUnread(channelId).catch(() => undefined);

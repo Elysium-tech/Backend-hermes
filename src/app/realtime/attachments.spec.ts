@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { sendMessageSchema, callChatSendSchema } from "./realtime.schema";
+import {
+  sendMessageSchema,
+  callChatSendSchema,
+  editMessageBodySchema,
+} from "./realtime.schema";
 import { toMessageDTO } from "./realtime.service";
 import { appendCallChatMessage, joinCallParticipant, resetCallRooms } from "./call.service";
 
@@ -116,5 +120,20 @@ describe("MessageAttachment (Issue #30)", () => {
     expect(message.attachments).toHaveLength(1);
     expect(message.attachments[0]?.type).toBe("VIDEO");
     resetCallRooms();
+  });
+
+  it("editMessageBodySchema permite remover anexos mantendo ou não texto", () => {
+    expect(
+      editMessageBodySchema.safeParse({
+        content: "",
+        removeAttachmentIds: ["att-1"],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      editMessageBodySchema.safeParse({
+        content: "",
+      }).success,
+    ).toBe(false);
   });
 });

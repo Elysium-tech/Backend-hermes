@@ -314,6 +314,7 @@ export async function editChannelMessage(input: {
   messageId: string;
   userId: string;
   content: string;
+  removeAttachmentIds?: string[];
 }): Promise<MessageDTO> {
   await assertChannelMembership(input.channelId, input.userId);
 
@@ -330,14 +331,46 @@ export async function editChannelMessage(input: {
   if (message.authorId !== input.userId) {
     throw new ForbiddenError("Você só pode editar suas próprias mensagens");
   }
-  if ((message.kind ?? "TEXT") !== "TEXT" || message.audioUrl) {
-    throw new ValidationError("Somente mensagens de texto podem ser editadas");
+  if ((message.kind ?? "TEXT") === "AUDIO" || message.audioUrl) {
+    throw new ValidationError("Mensagens de áudio não podem ser editadas");
+  }
+
+  const removeSet = new Set(input.removeAttachmentIds ?? []);
+  const currentAttachments = message.attachments ?? [];
+  const idsToDelete = currentAttachments
+    .filter((item) => removeSet.has(item.id))
+    .map((item) => item.id);
+  const remainingAttachments = currentAttachments.filter(
+    (item) => !removeSet.has(item.id),
+  );
+  const nextContent = input.content.trim();
+
+  if (nextContent.length === 0 && remainingAttachments.length === 0) {
+    throw new ValidationError(
+      "A mensagem precisa manter texto ou ao menos um anexo",
+    );
+  }
+
+  const nextKind = remainingAttachments.some((item) => item.type === "VIDEO")
+    ? "VIDEO"
+    : remainingAttachments.some((item) => item.type === "IMAGE")
+      ? "IMAGE"
+      : "TEXT";
+
+  if (idsToDelete.length > 0) {
+    await prisma.messageAttachment.deleteMany({
+      where: {
+        messageId: input.messageId,
+        id: { in: idsToDelete },
+      },
+    });
   }
 
   const updated = await prisma.message.update({
     where: { id: input.messageId },
     data: {
-      content: input.content.trim(),
+      content: nextContent,
+      kind: nextKind,
       editedAt: new Date(),
     },
     include: MESSAGE_QUERY_INCLUDE,

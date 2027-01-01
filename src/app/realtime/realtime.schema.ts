@@ -110,14 +110,26 @@ export const postMessageBodySchema = z
 
 export type PostMessageBody = z.infer<typeof postMessageBodySchema>;
 
-/** Corpo do PATCH /channels/:id/messages/:messageId — edição de mensagem de texto. */
-export const editMessageBodySchema = z.object({
-  content: z
-    .string()
-    .trim()
-    .min(1, "Conteúdo é obrigatório")
-    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
-});
+/** Corpo do PATCH /channels/:id/messages/:messageId — edição de mensagem (texto e/ou remoção de anexos). */
+export const editMessageBodySchema = z
+  .object({
+    content: z
+      .string()
+      .trim()
+      .max(2000, "Conteúdo deve ter no máximo 2000 caracteres")
+      .default(""),
+    removeAttachmentIds: z.array(z.string().min(1)).max(10).optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasRemove = Boolean(data.removeAttachmentIds?.length);
+    if (!hasRemove && data.content.length === 0) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Conteúdo é obrigatório",
+        path: ["content"],
+      });
+    }
+  });
 
 export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
 
