@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../database/prisma";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
-import { NotFoundError } from "../@types/errors/not-found-error";
+import { resolveGuildByIdOrSlug } from "../realtime/guild-lookup";
 
 /** Papéis de servidor (guild). Ordem do mais forte para o mais fraco. */
 export const GUILD_ROLES = ["OWNER", "ADMIN", "MODERATOR", "MEMBER"] as const;
@@ -134,21 +134,15 @@ export async function resolveGuildRole(
 }
 
 export interface GuildAccess {
-  guild: GuildOwnerRef;
+  guild: GuildOwnerRef & { slug: string };
   role: GuildRole;
 }
 
 export async function assertGuildMembership(
-  guildId: string,
+  guildIdOrSlug: string,
   userId: string
 ): Promise<GuildAccess> {
-  const guild = await prisma.guild.findUnique({
-    where: { id: guildId },
-    select: { id: true, ownerId: true },
-  });
-  if (!guild) {
-    throw new NotFoundError("Servidor não encontrado");
-  }
+  const guild = await resolveGuildByIdOrSlug(guildIdOrSlug);
   const role = await resolveGuildRole(guild, userId);
   if (!role) {
     throw new ForbiddenError("Sem acesso a este servidor");
@@ -157,11 +151,11 @@ export async function assertGuildMembership(
 }
 
 export async function assertGuildPermission(
-  guildId: string,
+  guildIdOrSlug: string,
   userId: string,
   permission: Permission
 ): Promise<GuildAccess> {
-  const access = await assertGuildMembership(guildId, userId);
+  const access = await assertGuildMembership(guildIdOrSlug, userId);
   if (!hasPermission(access.role, permission)) {
     throw new ForbiddenError("Sem permissão para esta ação");
   }

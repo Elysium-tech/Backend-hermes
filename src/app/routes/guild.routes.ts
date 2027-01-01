@@ -13,6 +13,8 @@ import {
   createGuild,
   createInvite,
   deleteGuild,
+  getGuildForUser,
+  listGuildInvites,
   listGuildMembers,
   listGuildsForUser,
   removeGuildMember,
@@ -60,8 +62,26 @@ guildRoutes.post(
   }
 );
 
+guildRoutes.get(
+  "/:idOrSlug",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const guild = await getGuildForUser(
+        req.user!.id,
+        req.params.idOrSlug as string
+      );
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(guild, "Servidor carregado"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 guildRoutes.patch(
-  "/:id",
+  "/:idOrSlug",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -73,7 +93,7 @@ guildRoutes.patch(
       }
       const guild = await updateGuild(
         req.user!.id,
-        req.params.id as string,
+        req.params.idOrSlug as string,
         parsed.data
       );
       return res
@@ -86,11 +106,14 @@ guildRoutes.patch(
 );
 
 guildRoutes.delete(
-  "/:id",
+  "/:idOrSlug",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const result = await deleteGuild(req.user!.id, req.params.id as string);
+      const result = await deleteGuild(
+        req.user!.id,
+        req.params.idOrSlug as string
+      );
       return res
         .status(200)
         .json(ApiResponseFactory.success(result, "Servidor apagado"));
@@ -101,12 +124,12 @@ guildRoutes.delete(
 );
 
 guildRoutes.get(
-  "/:id/members",
+  "/:idOrSlug/members",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const result = await listGuildMembers(
-        req.params.id as string,
+        req.params.idOrSlug as string,
         req.user!.id
       );
       return res
@@ -119,7 +142,7 @@ guildRoutes.get(
 );
 
 guildRoutes.patch(
-  "/:id/owner",
+  "/:idOrSlug/owner",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -131,7 +154,7 @@ guildRoutes.patch(
       }
       const result = await transferGuildOwnership(
         req.user!.id,
-        req.params.id as string,
+        req.params.idOrSlug as string,
         parsed.data
       );
       return res
@@ -144,7 +167,7 @@ guildRoutes.patch(
 );
 
 guildRoutes.patch(
-  "/:id/members/:userId",
+  "/:idOrSlug/members/:userId",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -156,7 +179,7 @@ guildRoutes.patch(
       }
       const result = await updateGuildMemberRole(
         req.user!.id,
-        req.params.id as string,
+        req.params.idOrSlug as string,
         req.params.userId as string,
         parsed.data
       );
@@ -170,13 +193,13 @@ guildRoutes.patch(
 );
 
 guildRoutes.delete(
-  "/:id/members/:userId",
+  "/:idOrSlug/members/:userId",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const result = await removeGuildMember(
         req.user!.id,
-        req.params.id as string,
+        req.params.idOrSlug as string,
         req.params.userId as string
       );
       return res
@@ -189,12 +212,12 @@ guildRoutes.delete(
 );
 
 guildRoutes.get(
-  "/:id/call-participants",
+  "/:idOrSlug/call-participants",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const result = await listGuildCallParticipantsForUser(
-        req.params.id as string,
+        req.params.idOrSlug as string,
         req.user!.id
       );
       return res
@@ -206,8 +229,26 @@ guildRoutes.get(
   }
 );
 
+guildRoutes.get(
+  "/:idOrSlug/invites",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const invites = await listGuildInvites(
+        req.user!.id,
+        req.params.idOrSlug as string
+      );
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(invites, "Convites listados"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 guildRoutes.post(
-  "/:id/invites",
+  "/:idOrSlug/invites",
   authMiddleware,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -219,7 +260,7 @@ guildRoutes.post(
       }
       const invite = await createInvite(
         req.user!.id,
-        req.params.id as string,
+        req.params.idOrSlug as string,
         parsed.data
       );
       return res

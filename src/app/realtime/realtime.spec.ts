@@ -773,6 +773,7 @@ describe("convites (Invite)", () => {
       expiresAt: new Date("2026-12-01T00:00:00.000Z"),
       guild: {
         id: "g-1",
+        slug: "arcadium",
         name: "Arcadium",
         description: "desc",
         iconUrl: null,
@@ -785,6 +786,7 @@ describe("convites (Invite)", () => {
     const info = await getInviteInfo("tok");
     expect(info).toEqual({
       id: "g-1",
+      slug: "arcadium",
       name: "Arcadium",
       description: "desc",
       iconUrl: null,
@@ -801,6 +803,7 @@ describe("convites (Invite)", () => {
       expiresAt: new Date(Date.now() + 3600_000),
       maxUses: null,
       uses: 0,
+      guild: { slug: "arcadium" },
     } as any);
     vi.mocked(prisma.channel.findMany).mockResolvedValue([
       { id: "ch-1" },
@@ -813,7 +816,7 @@ describe("convites (Invite)", () => {
     vi.mocked(prisma.invite.update).mockResolvedValue({} as any);
 
     const res = await acceptInvite("user-9", "tok");
-    expect(res).toEqual({ guildId: "g-1", firstChannelId: "ch-1" });
+    expect(res).toEqual({ guildId: "g-1", guildSlug: "arcadium", firstChannelId: "ch-1" });
     expect(prisma.guildMember.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { guildId_userId: { guildId: "g-1", userId: "user-9" } },
@@ -841,6 +844,7 @@ describe("convites (Invite)", () => {
       expiresAt: new Date(Date.now() + 3600_000),
       maxUses: null,
       uses: 1,
+      guild: { slug: "arcadium" },
     } as any);
     vi.mocked(prisma.channel.findMany).mockResolvedValue([
       { id: "ch-1" },
