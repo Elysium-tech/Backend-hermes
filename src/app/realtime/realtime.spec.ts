@@ -532,9 +532,10 @@ describe("MessageDTO com autor", () => {
     expect(res.message.authorColor).toBe("#3b82f6");
     expect(prisma.message.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: {
+        include: expect.objectContaining({
           author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-        },
+          replyTo: { include: { author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } } } },
+        }),
       })
     );
   });
@@ -563,9 +564,10 @@ describe("MessageDTO com autor", () => {
     expect(res.messages[0].authorColor).toBe("#3b82f6");
     expect(prisma.message.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: {
+        include: expect.objectContaining({
           author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-        },
+          replyTo: { include: { author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } } } },
+        }),
       })
     );
   });

@@ -29,6 +29,7 @@ Controle de permissões por papel no nível do servidor (guild).
 | `member:remove` | ✅ | ✅ | — | — |
 | `member:role` | ✅ | ✅ | — | — |
 | `invite:create` | ✅ | ✅ | ✅ | — |
+| `message:delete_any` | ✅ | ✅ | — | — |
 
 Definições em `src/app/permissions/index.ts` (`ROLE_PERMISSIONS`, `hasPermission`,
 `assertGuildPermission`, `assertGuildMembership`).
@@ -60,6 +61,8 @@ Definições em `src/app/permissions/index.ts` (`ROLE_PERMISSIONS`, `hasPermissi
 | `DELETE` | `/channels/:id` | `channel:delete` | Remove canal |
 | `POST` | `/channels/:id/members` | `member:add` | Adiciona membro ao canal (respeita hierarquia) |
 | `POST` | `/guilds/:id/invites` | `invite:create` | Cria convite |
+| `PATCH` | `/channels/:channelId/messages/:messageId` | autor | Edita mensagem de texto e define `editedAt` |
+| `DELETE` | `/channels/:channelId/messages/:messageId` | autor ou `message:delete_any` | Apaga mensagem com soft delete (`deletedAt`/`deletedById`) |
 
 ## Eventos Socket.IO
 
@@ -70,6 +73,11 @@ Emitidos nas rooms `guild:{guildId}` (e `user:{userId}` na remoção):
 - `guild:member-removed` → `{ guildId, userId }`
 - `guild:updated` → `{ id, guildId, name, description, iconUrl, guild }`
 - `guild:deleted` → `{ id, guildId }`
+
+Eventos de mensagens na room `channel:{channelId}`:
+
+- `message:updated` → `MessageDTO` atualizado (inclui `editedAt`)
+- `message:deleted` → `MessageDTO` com `deleted: true` (conteúdo/áudio ocultos)
 
 ## Migração
 

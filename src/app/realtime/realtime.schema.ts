@@ -44,6 +44,7 @@ export const sendMessageSchema = z
   .object({
     channelId: z.string().min(1, "channelId é obrigatório"),
     clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    replyToId: z.string().min(1, "replyToId inválido").optional(),
     ...messageContentFields,
   })
   .superRefine(refineTextOrAudio);
@@ -54,11 +55,29 @@ export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export const postMessageBodySchema = z
   .object({
     clientMessageId: z.string().min(1, "clientMessageId é obrigatório"),
+    replyToId: z.string().min(1, "replyToId inválido").optional(),
     ...messageContentFields,
   })
   .superRefine(refineTextOrAudio);
 
 export type PostMessageBody = z.infer<typeof postMessageBodySchema>;
+
+/** Corpo do PATCH /channels/:id/messages/:messageId — edição de mensagem de texto. */
+export const editMessageBodySchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(1, "Conteúdo é obrigatório")
+    .max(2000, "Conteúdo deve ter no máximo 2000 caracteres"),
+});
+
+export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
+
+export const markChannelReadSchema = z.object({
+  lastReadMessageId: z.string().min(1).optional(),
+});
+
+export type MarkChannelReadInput = z.infer<typeof markChannelReadSchema>;
 
 export const joinChannelSchema = z.object({
   channelId: z.string().min(1, "channelId é obrigatório"),

@@ -5,6 +5,7 @@ import { ApiError } from "../@types/api/api-error";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
 import { NotFoundError } from "../@types/errors/not-found-error";
 import { ValidationError } from "../@types/errors/validation-error";
+import { ConflictError } from "../@types/errors/conflict-error";
 import { presence } from "./presence.service";
 import {
   PERMISSIONS,
@@ -35,6 +36,30 @@ export interface AuthContext {
   userId: string;
 }
 
+const MESSAGE_AUTHOR_SELECT = {
+  displayName: true,
+  username: true,
+  avatarUrl: true,
+  nameColor: true,
+} as const;
+
+type MessageAuthorRow = {
+  displayName: string;
+  username: string;
+  avatarUrl?: string | null;
+  nameColor?: string | null;
+} | null;
+
+type ReplyRow = {
+  id: string;
+  authorId: string;
+  content: string;
+  kind?: string | null;
+  audioUrl?: string | null;
+  deletedAt?: Date | null;
+  author?: MessageAuthorRow;
+} | null;
+
 export function toMessageDTO(message: {
   id: string;
   channelId: string;
@@ -46,25 +71,44 @@ export function toMessageDTO(message: {
   audioDurationMs?: number | null;
   createdAt: Date;
   updatedAt: Date;
-  author?: {
-    displayName: string;
-    username: string;
-    avatarUrl?: string | null;
-    nameColor?: string | null;
-  } | null;
+  editedAt?: Date | null;
+  deletedAt?: Date | null;
+  deletedById?: string | null;
+  replyTo?: ReplyRow;
+  author?: MessageAuthorRow;
 }) {
-  const audioUrl = message.audioUrl ?? null;
+  const deleted = Boolean(message.deletedAt);
+  const audioUrl = deleted ? null : (message.audioUrl ?? null);
+  const reply = message.deletedAt ? null : (message.replyTo ?? null);
+  const replyDeleted = Boolean(reply?.deletedAt);
   return {
     id: message.id,
     channelId: message.channelId,
     authorId: message.authorId,
     clientMessageId: message.clientMessageId,
-    content: message.content,
+    content: deleted ? "" : message.content,
     kind: message.kind ?? (audioUrl ? "AUDIO" : "TEXT"),
     audioUrl,
-    audioDurationMs: message.audioDurationMs ?? null,
+    audioDurationMs: deleted ? null : (message.audioDurationMs ?? null),
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
+    editedAt: message.editedAt ? message.editedAt.toISOString() : null,
+    deleted,
+    deletedAt: message.deletedAt ? message.deletedAt.toISOString() : null,
+    deletedById: message.deletedById ?? null,
+    replyTo: reply
+      ? {
+          id: reply.id,
+          authorId: reply.authorId,
+          authorDisplayName: reply.author?.displayName ?? null,
+          authorUsername: reply.author?.username ?? null,
+          authorAvatarUrl: reply.author?.avatarUrl ?? null,
+          authorColor: reply.author?.nameColor ?? null,
+          content: replyDeleted ? "" : reply.content,
+          kind: reply.kind ?? (reply.audioUrl ? "AUDIO" : "TEXT"),
+          deleted: replyDeleted,
+        }
+      : null,
     authorDisplayName: message.author?.displayName ?? null,
     authorUsername: message.author?.username ?? null,
     authorAvatarUrl: message.author?.avatarUrl ?? null,
@@ -73,6 +117,13 @@ export function toMessageDTO(message: {
 }
 
 export type MessageDTO = ReturnType<typeof toMessageDTO>;
+
+const MESSAGE_QUERY_INCLUDE = {
+  author: { select: MESSAGE_AUTHOR_SELECT },
+  replyTo: {
+    include: { author: { select: MESSAGE_AUTHOR_SELECT } },
+  },
+} as const;
 
 export async function assertChannelMembership(
   channelId: string,
@@ -100,8 +151,20 @@ export async function sendChannelMessage(input: {
   content: string;
   clientMessageId: string;
   audio?: AudioAttachmentInput;
+  replyToId?: string | null;
 }): Promise<{ message: MessageDTO; deduplicated: boolean }> {
   await assertChannelMembership(input.channelId, input.authorId);
+
+  const replyToId = input.replyToId?.trim() || null;
+  if (replyToId) {
+    const replied = await prisma.message.findUnique({
+      where: { id: replyToId },
+      select: { id: true, channelId: true },
+    });
+    if (!replied || replied.channelId !== input.channelId) {
+      throw new ValidationError("Mensagem respondida não encontrada neste canal");
+    }
+  }
 
   try {
     const created = await prisma.message.create({
@@ -113,10 +176,9 @@ export async function sendChannelMessage(input: {
         kind: input.audio ? "AUDIO" : "TEXT",
         audioUrl: input.audio?.url ?? null,
         audioDurationMs: input.audio?.durationMs ?? null,
+        replyToId,
       },
-      include: {
-        author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-      },
+      include: MESSAGE_QUERY_INCLUDE,
     });
     return { message: toMessageDTO(created), deduplicated: false };
   } catch (err) {
@@ -126,9 +188,7 @@ export async function sendChannelMessage(input: {
     ) {
       const existing = await prisma.message.findUnique({
         where: { clientMessageId: input.clientMessageId },
-        include: {
-          author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-        },
+        include: MESSAGE_QUERY_INCLUDE,
       });
       if (existing) {
         return { message: toMessageDTO(existing), deduplicated: true };
@@ -166,9 +226,7 @@ export async function listChannelMessages(input: {
     },
     orderBy: { createdAt: "desc" },
     take: limit + 1,
-    include: {
-      author: { select: { displayName: true, username: true, avatarUrl: true, nameColor: true } },
-    },
+    include: MESSAGE_QUERY_INCLUDE,
   });
 
   const hasMore = rows.length > limit;
@@ -180,6 +238,234 @@ export async function listChannelMessages(input: {
     messages: ordered.map(toMessageDTO),
     nextCursor: hasMore && ordered.length > 0 ? ordered[0].id : null,
   };
+}
+
+export async function editChannelMessage(input: {
+  channelId: string;
+  messageId: string;
+  userId: string;
+  content: string;
+}): Promise<MessageDTO> {
+  await assertChannelMembership(input.channelId, input.userId);
+
+  const message = await prisma.message.findUnique({
+    where: { id: input.messageId },
+    include: MESSAGE_QUERY_INCLUDE,
+  });
+  if (!message || message.channelId !== input.channelId) {
+    throw new NotFoundError("Mensagem não encontrada");
+  }
+  if (message.deletedAt) {
+    throw new ConflictError("Mensagem apagada não pode ser editada");
+  }
+  if (message.authorId !== input.userId) {
+    throw new ForbiddenError("Você só pode editar suas próprias mensagens");
+  }
+  if ((message.kind ?? "TEXT") !== "TEXT" || message.audioUrl) {
+    throw new ValidationError("Somente mensagens de texto podem ser editadas");
+  }
+
+  const updated = await prisma.message.update({
+    where: { id: input.messageId },
+    data: {
+      content: input.content.trim(),
+      editedAt: new Date(),
+    },
+    include: MESSAGE_QUERY_INCLUDE,
+  });
+  return toMessageDTO(updated);
+}
+
+export async function deleteChannelMessage(input: {
+  channelId: string;
+  messageId: string;
+  userId: string;
+}): Promise<MessageDTO> {
+  await assertChannelMembership(input.channelId, input.userId);
+
+  const message = await prisma.message.findUnique({
+    where: { id: input.messageId },
+    include: {
+      ...MESSAGE_QUERY_INCLUDE,
+      channel: { select: { guildId: true } },
+    },
+  });
+  if (!message || message.channelId !== input.channelId) {
+    throw new NotFoundError("Mensagem não encontrada");
+  }
+  if (message.deletedAt) {
+    return toMessageDTO(message);
+  }
+
+  if (message.authorId !== input.userId) {
+    const { role } = await assertGuildPermission(
+      message.channel.guildId,
+      input.userId,
+      PERMISSIONS.MESSAGE_DELETE_ANY
+    );
+    if (!hasPermission(role, PERMISSIONS.MESSAGE_DELETE_ANY)) {
+      throw new ForbiddenError("Sem permissão para apagar esta mensagem");
+    }
+  }
+
+  const updated = await prisma.message.update({
+    where: { id: input.messageId },
+    data: {
+      deletedAt: new Date(),
+      deletedById: input.userId,
+    },
+    include: MESSAGE_QUERY_INCLUDE,
+  });
+  return toMessageDTO(updated);
+}
+
+export interface ChannelUnreadCounts {
+  unreadCount: number;
+  mentionCount: number;
+}
+
+function normalizeMentionKey(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function contentMentionsIdentifiers(content: string, identifiers: Set<string>): boolean {
+  if (!content || identifiers.size === 0) return false;
+  const pattern = /(^|[^\p{L}\p{N}_])@([\p{L}\p{N}_]{2,30})(?![\p{L}\p{N}_])/gu;
+  for (const match of content.matchAll(pattern)) {
+    const username = match[2];
+    if (username && identifiers.has(normalizeMentionKey(username))) return true;
+  }
+  return false;
+}
+
+/**
+ * Calcula unread/mention por canal para um usuário. O baseline é o último
+ * ChannelRead ou, na ausência dele, o joinedAt do ChannelMember.
+ */
+export async function getChannelUnreadCounts(
+  userId: string,
+  channelIds: string[]
+): Promise<Record<string, ChannelUnreadCounts>> {
+  const result: Record<string, ChannelUnreadCounts> = {};
+  if (channelIds.length === 0) return result;
+
+  const [user, reads, memberships] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { username: true, displayName: true },
+    }),
+    prisma.channelRead.findMany({
+      where: { userId, channelId: { in: channelIds } },
+      select: { channelId: true, lastReadAt: true },
+    }),
+    prisma.channelMember.findMany({
+      where: { userId, channelId: { in: channelIds } },
+      select: { channelId: true, joinedAt: true },
+    }),
+  ]);
+
+  if (!user || memberships.length === 0) return result;
+
+  const identifiers = new Set<string>();
+  if (user.username) identifiers.add(normalizeMentionKey(user.username));
+  if (user.displayName) identifiers.add(normalizeMentionKey(user.displayName));
+
+  const readByChannel = new Map(reads.map((r) => [r.channelId, r.lastReadAt]));
+  const baselineByChannel = new Map<string, Date>();
+  for (const membership of memberships) {
+    baselineByChannel.set(
+      membership.channelId,
+      readByChannel.get(membership.channelId) ?? membership.joinedAt
+    );
+    result[membership.channelId] = { unreadCount: 0, mentionCount: 0 };
+  }
+  if (baselineByChannel.size === 0) return result;
+
+  const minBaseline = new Date(
+    Math.min(...[...baselineByChannel.values()].map((d) => d.getTime()))
+  );
+  const messages = await prisma.message.findMany({
+    where: {
+      channelId: { in: [...baselineByChannel.keys()] },
+      authorId: { not: userId },
+      deletedAt: null,
+      createdAt: { gt: minBaseline },
+    },
+    select: { channelId: true, content: true, createdAt: true },
+  });
+
+  for (const message of messages) {
+    const baseline = baselineByChannel.get(message.channelId);
+    if (!baseline || message.createdAt <= baseline) continue;
+    const entry = result[message.channelId];
+    if (!entry) continue;
+    entry.unreadCount += 1;
+    if (contentMentionsIdentifiers(message.content, identifiers)) {
+      entry.mentionCount += 1;
+    }
+  }
+  return result;
+}
+
+export async function markChannelRead(
+  userId: string,
+  channelId: string,
+  input: { lastReadMessageId?: string } = {}
+): Promise<{ channelId: string; guildId: string } & ChannelUnreadCounts> {
+  await assertChannelMembership(channelId, userId);
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: { guildId: true, members: { select: { userId: true } } },
+  });
+  if (!channel) throw new NotFoundError("Canal não encontrado");
+
+  let lastReadAt = new Date();
+  let lastReadMessageId: string | null = null;
+  if (input.lastReadMessageId) {
+    const message = await prisma.message.findUnique({
+      where: { id: input.lastReadMessageId },
+      select: { id: true, channelId: true, createdAt: true },
+    });
+    if (message && message.channelId === channelId) {
+      lastReadAt = message.createdAt;
+      lastReadMessageId = message.id;
+    }
+  }
+
+  await prisma.channelRead.upsert({
+    where: { channelId_userId: { channelId, userId } },
+    create: { channelId, userId, lastReadAt, lastReadMessageId },
+    update: { lastReadAt, lastReadMessageId },
+  });
+
+  return { channelId, guildId: channel.guildId, unreadCount: 0, mentionCount: 0 };
+}
+
+/** Recalcula e envia contadores de unread/mention para os membros do canal. */
+export async function notifyChannelUnread(channelId: string): Promise<void> {
+  const channel = await prisma.channel.findUnique({
+    where: { id: channelId },
+    select: {
+      id: true,
+      guildId: true,
+      members: { select: { userId: true } },
+    },
+  });
+  if (!channel) return;
+  await Promise.all(
+    channel.members.map(async (member) => {
+      const counts = await getChannelUnreadCounts(member.userId, [channelId]);
+      const entry = counts[channelId] ?? { unreadCount: 0, mentionCount: 0 };
+      emitUserEvent(member.userId, "channel:unread", {
+        channelId,
+        guildId: channel.guildId,
+        ...entry,
+      });
+    })
+  );
 }
 
 export async function listGuildsForUser(userId: string) {
@@ -236,6 +522,9 @@ export async function listGuildsForUser(userId: string) {
     }
   }
 
+  const channelIds = guilds.flatMap((guild) => guild.channels.map((c) => c.id));
+  const unreadByChannel = await getChannelUnreadCounts(userId, channelIds);
+
   return guilds.map((guild) => {
     const role: GuildRole =
       guild.ownerId === userId
@@ -243,6 +532,10 @@ export async function listGuildsForUser(userId: string) {
         : (roleByGuild.get(guild.id) ?? "MEMBER");
     return {
       ...guild,
+      channels: guild.channels.map((channel) => {
+        const counts = unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 };
+        return { ...channel, ...counts };
+      }),
       role,
       permissions: permissionsForRole(role),
     };
