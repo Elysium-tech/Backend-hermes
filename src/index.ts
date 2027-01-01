@@ -14,6 +14,7 @@ import { inviteRoutes } from "./app/routes/invite.routes";
 import { rtcRoutes } from "./app/routes/rtc.routes";
 import { mediaRoutes } from "./app/routes/media.routes";
 import { notificationRoutes } from "./app/routes/notification.routes";
+import { linkRoutes } from "./app/routes/link.routes";
 import { createRealtimeServer } from "./app/realtime/socket";
 import { setupSwagger } from "./swagger/openapi/swagger";
 
@@ -39,6 +40,7 @@ app.use("/invites", inviteRoutes);
 app.use("/rtc", rtcRoutes);
 app.use("/media", mediaRoutes);
 app.use("/notifications", notificationRoutes);
+app.use("/links", linkRoutes);
 
 // 404 no contrato ApiResponse (evita HTML padrão do Express fora do contrato)
 app.use((_req, res) => {
