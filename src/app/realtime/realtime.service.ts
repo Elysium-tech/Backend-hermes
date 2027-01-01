@@ -602,6 +602,7 @@ export async function createGuild(
             name: input.name,
             slug,
             description: input.description,
+            iconUrl: input.iconUrl ?? null,
             ownerId,
           },
         });
