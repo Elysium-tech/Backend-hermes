@@ -20,6 +20,11 @@ import {
   type GuildRole,
 } from "../permissions";
 import { emitGuildEvent, emitUserEvent, removeUserFromGuildRoom } from "./events";
+import { resolveGuildByIdOrSlug } from "./guild-lookup";
+import {
+  generateUniqueGuildSlug,
+  isValidGuildSlug,
+} from "../utils/guild-slug";
 import type {
   AddMemberInput,
   AudioAttachmentInput,
@@ -479,6 +484,7 @@ export async function listGuildsForUser(userId: string) {
     },
     select: {
       id: true,
+      slug: true,
       name: true,
       description: true,
       iconUrl: true,
@@ -542,47 +548,97 @@ export async function listGuildsForUser(userId: string) {
   });
 }
 
+export async function getGuildForUser(
+  userId: string,
+  guildIdOrSlug: string
+) {
+  const guild = await resolveGuildByIdOrSlug(guildIdOrSlug);
+  const role = await resolveGuildRole(guild, userId);
+  if (!role) {
+    throw new ForbiddenError("Sem acesso a este servidor");
+  }
+  const channels = await prisma.channel.findMany({
+    where: { guildId: guild.id },
+    select: { id: true, name: true, topic: true, type: true },
+  });
+  const unreadByChannel = await getChannelUnreadCounts(
+    userId,
+    channels.map((channel) => channel.id)
+  );
+  return {
+    ...guild,
+    channels: channels.map((channel) => ({
+      ...channel,
+      ...(unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 }),
+    })),
+    role,
+    permissions: permissionsForRole(role),
+  };
+}
+
+function isUniqueConstraintError(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === "P2002";
+}
+
 export async function createGuild(
   ownerId: string,
   input: CreateGuildInput
 ) {
-  return prisma.$transaction(async (tx) => {
-    const guild = await tx.guild.create({
-      data: {
-        name: input.name,
-        description: input.description,
-        ownerId,
-      },
-    });
-    const channel = await tx.channel.create({
-      data: {
-        guildId: guild.id,
-        name: "geral",
-        topic: "Canal geral",
-      },
-    });
-    await tx.guildMember.create({
-      data: { guildId: guild.id, userId: ownerId, role: "OWNER" },
-    });
-    await tx.channelMember.create({
-      data: { channelId: channel.id, userId: ownerId, role: "OWNER" },
-    });
-    return { guild, defaultChannel: channel };
-  });
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const slug = await generateUniqueGuildSlug(
+          input.name,
+          async (candidate) => {
+            const existing = await tx.guild.findUnique({
+              where: { slug: candidate },
+              select: { id: true },
+            });
+            return Boolean(existing);
+          }
+        );
+        const guild = await tx.guild.create({
+          data: {
+            name: input.name,
+            slug,
+            description: input.description,
+            ownerId,
+          },
+        });
+        const channel = await tx.channel.create({
+          data: {
+            guildId: guild.id,
+            name: "geral",
+            topic: "Canal geral",
+          },
+        });
+        await tx.guildMember.create({
+          data: { guildId: guild.id, userId: ownerId, role: "OWNER" },
+        });
+        await tx.channelMember.create({
+          data: { channelId: channel.id, userId: ownerId, role: "OWNER" },
+        });
+        return { guild, defaultChannel: channel };
+      });
+    } catch (err) {
+      if (!isUniqueConstraintError(err)) throw err;
+    }
+  }
+  throw new ConflictError("Não foi possível gerar um slug único");
 }
 
 export async function createChannel(
   requesterId: string,
   input: CreateChannelInput
 ) {
-  const { role } = await assertGuildPermission(
+  const { guild, role } = await assertGuildPermission(
     input.guildId,
     requesterId,
     PERMISSIONS.CHANNEL_CREATE
   );
   const channel = await prisma.channel.create({
     data: {
-      guildId: input.guildId,
+      guildId: guild.id,
       name: input.name,
       topic: input.topic,
       type: input.type,
@@ -757,13 +813,13 @@ export async function listChannelMembers(
 
 /** GET /guilds/:id/members — todos os membros do servidor com papel de guild. */
 export async function listGuildMembers(
-  guildId: string,
+  guildIdOrSlug: string,
   userId: string
 ): Promise<{ members: ChannelMemberDTO[] }> {
-  const { guild } = await assertGuildMembership(guildId, userId);
+  const { guild } = await assertGuildMembership(guildIdOrSlug, userId);
 
   const rows = await prisma.guildMember.findMany({
-    where: { guildId },
+    where: { guildId: guild.id },
     include: {
       user: {
         select: {
@@ -808,32 +864,60 @@ export async function listGuildMembers(
 
 export async function updateGuild(
   actorId: string,
-  guildId: string,
+  guildIdOrSlug: string,
   input: UpdateGuildInput
 ) {
-  await assertGuildPermission(guildId, actorId, PERMISSIONS.GUILD_UPDATE);
-  const guild = await prisma.guild.update({
-    where: { id: guildId },
-    data: {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.description !== undefined
-        ? { description: input.description }
-        : {}),
-      ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
-    },
-    select: {
-      id: true,
-      name: true,
-      description: true,
-      iconUrl: true,
-      ownerId: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  });
+  const access = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.GUILD_UPDATE
+  );
+  const guildId = access.guild.id;
+  if (input.slug !== undefined) {
+    if (!isValidGuildSlug(input.slug)) {
+      throw new ValidationError("Slug inválido");
+    }
+    const existing = await prisma.guild.findUnique({
+      where: { slug: input.slug },
+      select: { id: true },
+    });
+    if (existing && existing.id !== guildId) {
+      throw new ConflictError("Slug já está em uso");
+    }
+  }
+  let guild;
+  try {
+    guild = await prisma.guild.update({
+      where: { id: guildId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.slug !== undefined ? { slug: input.slug } : {}),
+        ...(input.description !== undefined
+          ? { description: input.description }
+          : {}),
+        ...(input.iconUrl !== undefined ? { iconUrl: input.iconUrl } : {}),
+      },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        description: true,
+        iconUrl: true,
+        ownerId: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      throw new ConflictError("Slug já está em uso");
+    }
+    throw err;
+  }
   emitGuildEvent(guildId, "guild:updated", {
     id: guild.id,
     guildId: guild.id,
+    slug: guild.slug,
     name: guild.name,
     description: guild.description,
     iconUrl: guild.iconUrl,
@@ -842,8 +926,13 @@ export async function updateGuild(
   return guild;
 }
 
-export async function deleteGuild(actorId: string, guildId: string) {
-  await assertGuildPermission(guildId, actorId, PERMISSIONS.GUILD_DELETE);
+export async function deleteGuild(actorId: string, guildIdOrSlug: string) {
+  const access = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.GUILD_DELETE
+  );
+  const guildId = access.guild.id;
   await prisma.guild.delete({ where: { id: guildId } });
   emitGuildEvent(guildId, "guild:deleted", { id: guildId, guildId });
   return { id: guildId };
@@ -907,19 +996,14 @@ export interface TransferOwnershipResult {
  */
 export async function transferGuildOwnership(
   actorId: string,
-  guildId: string,
+  guildIdOrSlug: string,
   input: TransferOwnershipInput
 ): Promise<TransferOwnershipResult> {
   const newOwnerId = input.userId;
 
   const result = await prisma.$transaction(async (tx) => {
-    const guild = await tx.guild.findUnique({
-      where: { id: guildId },
-      select: { id: true, ownerId: true },
-    });
-    if (!guild) {
-      throw new NotFoundError("Servidor não encontrado");
-    }
+    const guild = await resolveGuildByIdOrSlug(guildIdOrSlug, tx);
+    const guildId = guild.id;
     if (guild.ownerId !== actorId) {
       throw new ForbiddenError("Apenas o dono pode transferir a propriedade");
     }
@@ -985,27 +1069,22 @@ export async function transferGuildOwnership(
     };
   });
 
-  emitGuildEvent(guildId, "guild:owner-transferred", result);
+  emitGuildEvent(result.guildId, "guild:owner-transferred", result);
   return result;
 }
 
 /** PATCH /guilds/:id/members/:userId — promove/rebaixa com hierarquia. */
 export async function updateGuildMemberRole(
   actorId: string,
-  guildId: string,
+  guildIdOrSlug: string,
   targetUserId: string,
   input: UpdateMemberRoleInput
 ) {
   const newRole: GuildRole = normalizeRole(input.role);
 
   const result = await prisma.$transaction(async (tx) => {
-    const guild = await tx.guild.findUnique({
-      where: { id: guildId },
-      select: { id: true, ownerId: true },
-    });
-    if (!guild) {
-      throw new NotFoundError("Servidor não encontrado");
-    }
+    const guild = await resolveGuildByIdOrSlug(guildIdOrSlug, tx);
+    const guildId = guild.id;
 
     const actorRole = await resolveGuildRole(guild, actorId, tx);
     if (!actorRole) {
@@ -1063,7 +1142,7 @@ export async function updateGuildMemberRole(
     };
   });
 
-  emitGuildEvent(guildId, "guild:member-updated", {
+  emitGuildEvent(result.guildId, "guild:member-updated", {
     guildId: result.guildId,
     userId: result.userId,
     role: result.role,
@@ -1074,17 +1153,12 @@ export async function updateGuildMemberRole(
 /** DELETE /guilds/:id/members/:userId — remove do servidor e de todos os canais. */
 export async function removeGuildMember(
   actorId: string,
-  guildId: string,
+  guildIdOrSlug: string,
   targetUserId: string
 ) {
   const result = await prisma.$transaction(async (tx) => {
-    const guild = await tx.guild.findUnique({
-      where: { id: guildId },
-      select: { id: true, ownerId: true },
-    });
-    if (!guild) {
-      throw new NotFoundError("Servidor não encontrado");
-    }
+    const guild = await resolveGuildByIdOrSlug(guildIdOrSlug, tx);
+    const guildId = guild.id;
 
     const actorRole = await resolveGuildRole(guild, actorId, tx);
     if (!actorRole) {
@@ -1138,15 +1212,15 @@ export async function removeGuildMember(
     return { guildId, userId: targetUserId, role: targetRole };
   });
 
-  emitGuildEvent(guildId, "guild:member-removed", {
-    guildId,
+  emitGuildEvent(result.guildId, "guild:member-removed", {
+    guildId: result.guildId,
     userId: targetUserId,
   });
   emitUserEvent(targetUserId, "guild:member-removed", {
-    guildId,
+    guildId: result.guildId,
     userId: targetUserId,
   });
-  removeUserFromGuildRoom(targetUserId, guildId);
+  removeUserFromGuildRoom(targetUserId, result.guildId);
 
   return result;
 }
@@ -1160,20 +1234,44 @@ export class InviteExpiredError extends ApiError {
 
 export async function createInvite(
   actorId: string,
-  guildId: string,
+  guildIdOrSlug: string,
   input?: { expiresInHours?: number; maxUses?: number }
 ) {
-  await assertGuildPermission(guildId, actorId, PERMISSIONS.INVITE_CREATE);
+  const access = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.INVITE_CREATE
+  );
   const expiresInHours = input?.expiresInHours ?? 168;
-  return prisma.invite.create({
+  const invite = await prisma.invite.create({
     data: {
       token: randomBytes(24).toString("hex"),
-      guildId,
+      guildId: access.guild.id,
       createdById: actorId,
       expiresAt: new Date(Date.now() + expiresInHours * 3600_000),
       maxUses: input?.maxUses ?? null,
     },
   });
+  return { ...invite, guildSlug: access.guild.slug };
+}
+
+export async function listGuildInvites(
+  actorId: string,
+  guildIdOrSlug: string
+) {
+  const access = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.INVITE_CREATE
+  );
+  const invites = await prisma.invite.findMany({
+    where: { guildId: access.guild.id },
+    orderBy: { createdAt: "desc" },
+  });
+  return invites.map((invite) => ({
+    ...invite,
+    guildSlug: access.guild.slug,
+  }));
 }
 
 export async function getInviteInfo(token: string) {
@@ -1190,6 +1288,7 @@ export async function getInviteInfo(token: string) {
   });
   return {
     id: invite.guild.id,
+    slug: invite.guild.slug,
     name: invite.guild.name,
     description: invite.guild.description,
     iconUrl: invite.guild.iconUrl,
@@ -1201,8 +1300,11 @@ export async function getInviteInfo(token: string) {
 export async function acceptInvite(
   userId: string,
   token: string
-): Promise<{ guildId: string; firstChannelId: string }> {
-  const invite = await prisma.invite.findUnique({ where: { token } });
+): Promise<{ guildId: string; guildSlug: string; firstChannelId: string }> {
+  const invite = await prisma.invite.findUnique({
+    where: { token },
+    include: { guild: { select: { slug: true } } },
+  });
   if (!invite) {
     throw new NotFoundError("Convite não encontrado");
   }
@@ -1221,6 +1323,7 @@ export async function acceptInvite(
   if (channels.length === 0) {
     throw new NotFoundError("Servidor sem canais");
   }
+  const guildSlug = invite.guild?.slug ?? invite.guildId;
 
   return prisma.$transaction(async (tx) => {
     // Papel no servidor: cria como MEMBER se ainda não existir (idempotente).
@@ -1244,6 +1347,10 @@ export async function acceptInvite(
       data: { uses: { increment: 1 } },
     });
 
-    return { guildId: invite.guildId, firstChannelId: channels[0].id };
+    return {
+      guildId: invite.guildId,
+      guildSlug,
+      firstChannelId: channels[0].id,
+    };
   });
 }

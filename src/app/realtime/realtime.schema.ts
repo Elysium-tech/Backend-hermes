@@ -1,5 +1,11 @@
 import { z } from "zod";
 import { ASSIGNABLE_ROLES } from "../permissions";
+import {
+  GUILD_SLUG_MAX_LENGTH,
+  GUILD_SLUG_MIN_LENGTH,
+  GUILD_SLUG_PATTERN,
+  isReservedGuildSlug,
+} from "../utils/guild-slug";
 
 const AUDIO_URL_PATTERN =
   /^\/media\/audio\/[a-f0-9-]{36}\.(webm|ogg|m4a|mp3|wav)$/;
@@ -88,6 +94,23 @@ export const historyQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
+export const guildSlugSchema = z
+  .string()
+  .trim()
+  .min(
+    GUILD_SLUG_MIN_LENGTH,
+    `Slug deve ter no mínimo ${GUILD_SLUG_MIN_LENGTH} caracteres`
+  )
+  .max(
+    GUILD_SLUG_MAX_LENGTH,
+    `Slug deve ter no máximo ${GUILD_SLUG_MAX_LENGTH} caracteres`
+  )
+  .regex(
+    GUILD_SLUG_PATTERN,
+    "Slug deve conter apenas letras minúsculas, números e hífens"
+  )
+  .refine((value) => !isReservedGuildSlug(value), "Este slug é reservado");
+
 export const createGuildSchema = z.object({
   name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
   description: z.string().max(500).optional(),
@@ -133,6 +156,7 @@ export type TransferOwnershipInput = z.infer<typeof transferOwnershipSchema>;
 export const updateGuildSchema = z
   .object({
     name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50).optional(),
+    slug: guildSlugSchema.optional(),
     description: z.string().max(500).optional(),
     iconUrl: z.string().max(500).optional(),
   })

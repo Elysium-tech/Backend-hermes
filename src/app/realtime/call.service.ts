@@ -221,11 +221,11 @@ export function getGuildCallParticipants(
 
 /** Valida acesso à guild e devolve os participantes de call por canal. */
 export async function listGuildCallParticipantsForUser(
-  guildId: string,
+  guildIdOrSlug: string,
   userId: string
 ): Promise<{ channels: Record<string, CallParticipant[]> }> {
-  await assertGuildMembership(guildId, userId);
-  return { channels: getGuildCallParticipants(guildId) };
+  const { guild } = await assertGuildMembership(guildIdOrSlug, userId);
+  return { channels: getGuildCallParticipants(guild.id) };
 }
 
 export function listCallChatMessages(room: string): CallChatMessage[] {
