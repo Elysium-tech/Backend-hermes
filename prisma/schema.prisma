@@ -211,6 +211,8 @@ model Message {
   attachments MessageAttachment[]
 
   @@index([channelId, createdAt])
+  @@index([channelId, deletedAt, clearedAt, createdAt])
+  @@index([authorId, createdAt])
   @@index([replyToId])
 }
 

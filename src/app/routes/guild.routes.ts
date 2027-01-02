@@ -6,6 +6,7 @@ import {
   createChannelCategorySchema,
   createGuildSchema,
   createInviteSchema,
+  messageSearchQuerySchema,
   reorderChannelCategoriesSchema,
   transferOwnershipSchema,
   updateChannelCategorySchema,
@@ -24,6 +25,7 @@ import {
   listGuildsForUser,
   removeGuildMember,
   reorderChannelCategories,
+  searchGuildMessages,
   transferGuildOwnership,
   updateChannelCategory,
   updateGuild,
@@ -125,6 +127,31 @@ guildRoutes.delete(
       return res
         .status(200)
         .json(ApiResponseFactory.success(result, "Servidor apagado"));
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+guildRoutes.get(
+  "/:idOrSlug/messages/search",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = messageSearchQuerySchema.safeParse(req.query);
+      if (!parsed.success) {
+        throw new SchemaValidationError(
+          parsed.error.issues[0]?.message || "Filtros inválidos"
+        );
+      }
+      const result = await searchGuildMessages({
+        guildIdOrSlug: req.params.idOrSlug as string,
+        userId: req.user!.id,
+        ...parsed.data,
+      });
+      return res
+        .status(200)
+        .json(ApiResponseFactory.success(result, "Busca concluída"));
     } catch (err) {
       next(err);
     }
