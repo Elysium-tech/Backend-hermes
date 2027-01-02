@@ -23,6 +23,15 @@ vi.mock("../database/prisma", () => ({
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    channelCategory: {
+      findUnique: vi.fn(),
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
     },
     channelMember: {
       findUnique: vi.fn(),
@@ -92,6 +101,8 @@ beforeEach(() => {
   vi.mocked(prisma.guildMember.findMany).mockResolvedValue([] as any);
   vi.mocked(prisma.channelMember.findMany).mockResolvedValue([] as any);
   vi.mocked(prisma.channel.findMany).mockResolvedValue([] as any);
+  vi.mocked(prisma.channelCategory.findMany).mockResolvedValue([] as any);
+  vi.mocked(prisma.channelCategory.create).mockResolvedValue({ id: "cat-1" } as any);
   vi.mocked(prisma.channelMember.updateMany).mockResolvedValue({ count: 1 } as any);
   vi.mocked(prisma.guildMember.upsert).mockResolvedValue({} as any);
   vi.mocked(prisma.channelMember.upsert).mockResolvedValue({} as any);

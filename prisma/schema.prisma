@@ -97,12 +97,29 @@ model Guild {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  owner    User      @relation("GuildOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  channels Channel[]
-  invites  Invite[]
-  members  GuildMember[]
+  owner      User             @relation("GuildOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  channels   Channel[]
+  categories ChannelCategory[]
+  invites    Invite[]
+  members    GuildMember[]
 
   @@index([ownerId])
+}
+
+/// Categoria/grupo de canais do servidor (cabeçalho colapsável na sidebar).
+model ChannelCategory {
+  id        String   @id @default(uuid())
+  guildId   String
+  name      String
+  icon      String?
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  guild    Guild     @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  channels Channel[]
+
+  @@index([guildId, position])
 }
 
 /// Papel do usuário no servidor (fonte de verdade do RBAC).
@@ -122,20 +139,23 @@ model GuildMember {
 }
 
 model Channel {
-  id        String   @id @default(uuid())
-  guildId   String
-  name      String
-  topic     String?
-  type      String   @default("TEXT")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(uuid())
+  guildId    String
+  categoryId String?
+  name       String
+  topic      String?
+  type       String   @default("TEXT")
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
-  guild    Guild           @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  guild    Guild            @relation(fields: [guildId], references: [id], onDelete: Cascade)
+  category ChannelCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   members  ChannelMember[]
   messages Message[]
   reads    ChannelRead[]
 
   @@index([guildId])
+  @@index([categoryId])
 }
 
 model ChannelMember {

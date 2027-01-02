@@ -201,9 +201,60 @@ export const createChannelSchema = z.object({
   name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50),
   topic: z.string().max(500).optional(),
   type: z.string().default("TEXT"),
+  categoryId: z.string().min(1, "categoryId inválido").optional(),
 });
 
 export type CreateChannelInput = z.infer<typeof createChannelSchema>;
+
+const channelCategoryIconSchema = z
+  .string()
+  .trim()
+  .max(16, "Ícone deve ter no máximo 16 caracteres")
+  .optional()
+  .nullable();
+
+export const createChannelCategorySchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Nome deve ter no mínimo 2 caracteres")
+    .max(50, "Nome deve ter no máximo 50 caracteres"),
+  icon: channelCategoryIconSchema,
+});
+
+export type CreateChannelCategoryInput = z.infer<
+  typeof createChannelCategorySchema
+>;
+
+export const updateChannelCategorySchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(2, "Nome deve ter no mínimo 2 caracteres")
+      .max(50, "Nome deve ter no máximo 50 caracteres")
+      .optional(),
+    icon: channelCategoryIconSchema,
+    position: z.coerce.number().int().min(0).optional(),
+  })
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Informe ao menos um campo para atualizar",
+  });
+
+export type UpdateChannelCategoryInput = z.infer<
+  typeof updateChannelCategorySchema
+>;
+
+export const reorderChannelCategoriesSchema = z.object({
+  order: z
+    .array(z.string().min(1, "ID de categoria inválido"))
+    .min(1, "Informe a ordem das categorias")
+    .max(100, "Ordem de categorias muito longa"),
+});
+
+export type ReorderChannelCategoriesInput = z.infer<
+  typeof reorderChannelCategoriesSchema
+>;
 
 export const assignableRoleSchema = z.enum(ASSIGNABLE_ROLES, {
   message: "Papel inválido (use ADMIN, MODERATOR ou MEMBER)",
@@ -249,6 +300,7 @@ export const updateChannelSchema = z
   .object({
     name: z.string().min(2, "Nome deve ter no mínimo 2 caracteres").max(50).optional(),
     topic: z.string().max(500).optional(),
+    categoryId: z.string().min(1, "categoryId inválido").nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "Informe ao menos um campo para atualizar",
