@@ -159,6 +159,19 @@ export const historyQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
+/** Busca/filtros de mensagens no estilo Discord (GET /guilds/:id/messages/search). */
+export const messageSearchQuerySchema = z.object({
+  q: z.string().trim().max(200, "Busca muito longa").optional(),
+  channelId: z.string().min(1, "channelId inválido").optional(),
+  from: z.string().trim().max(60).optional(),
+  mentions: z.string().trim().max(60).optional(),
+  has: z.string().trim().max(100).optional(),
+  cursor: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+export type MessageSearchQuery = z.infer<typeof messageSearchQuerySchema>;
+
 export const guildSlugSchema = z
   .string()
   .trim()

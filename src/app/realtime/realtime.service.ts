@@ -346,6 +346,189 @@ export async function listChannelMessages(input: {
   };
 }
 
+const MESSAGE_SEARCH_INCLUDE = {
+  ...MESSAGE_QUERY_INCLUDE,
+  channel: { select: { name: true } },
+} as const;
+
+export interface MessageSearchResult extends MessageDTO {
+  channelName: string;
+}
+
+function stripAt(value: string): string {
+  return value.trim().replace(/^@+/, "");
+}
+
+function buildHasConditions(raw: string): Prisma.MessageWhereInput[] {
+  const tokens = raw
+    .split(",")
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean);
+  const conditions: Prisma.MessageWhereInput[] = [];
+  for (const token of tokens) {
+    switch (token) {
+      case "link":
+      case "links":
+        conditions.push({
+          OR: [
+            { content: { contains: "http://", mode: "insensitive" } },
+            { content: { contains: "https://", mode: "insensitive" } },
+            { content: { contains: "www.", mode: "insensitive" } },
+          ],
+        });
+        break;
+      case "image":
+      case "imagem":
+      case "foto":
+        conditions.push({ attachments: { some: { type: "IMAGE" } } });
+        break;
+      case "video":
+      case "vídeo":
+        conditions.push({ attachments: { some: { type: "VIDEO" } } });
+        break;
+      case "audio":
+      case "áudio":
+      case "som":
+        conditions.push({
+          OR: [{ kind: "AUDIO" }, { audioUrl: { not: null } }],
+        });
+        break;
+      case "file":
+      case "arquivo":
+      case "anexo":
+      case "attachment":
+        conditions.push({
+          OR: [
+            { attachments: { some: {} } },
+            { kind: "AUDIO" },
+            { audioUrl: { not: null } },
+          ],
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return conditions;
+}
+
+/**
+ * Busca mensagens do servidor com filtros compostos (texto, autor, canal,
+ * menções e tipo de conteúdo). Restrita aos canais em que o usuário é membro.
+ */
+export async function searchGuildMessages(input: {
+  guildIdOrSlug: string;
+  userId: string;
+  q?: string;
+  channelId?: string;
+  from?: string;
+  mentions?: string;
+  has?: string;
+  cursor?: string;
+  limit?: number;
+}): Promise<{ results: MessageSearchResult[]; nextCursor: string | null }> {
+  const { guild } = await assertGuildMembership(input.guildIdOrSlug, input.userId);
+  const accessible = await prisma.channel.findMany({
+    where: {
+      guildId: guild.id,
+      members: { some: { userId: input.userId } },
+    },
+    select: { id: true, name: true },
+  });
+
+  let channels = accessible;
+  if (input.channelId) {
+    const selected = accessible.find((channel) => channel.id === input.channelId);
+    if (!selected) {
+      const exists = await prisma.channel.findFirst({
+        where: { id: input.channelId, guildId: guild.id },
+        select: { id: true },
+      });
+      if (!exists) throw new NotFoundError("Canal não encontrado");
+      throw new ForbiddenError("Sem acesso a este canal");
+    }
+    channels = [selected];
+  }
+  if (channels.length === 0) {
+    return { results: [], nextCursor: null };
+  }
+
+  const channelIds = channels.map((channel) => channel.id);
+  const channelNameById = new Map(channels.map((channel) => [channel.id, channel.name]));
+  const and: Prisma.MessageWhereInput[] = [
+    { channelId: { in: channelIds }, deletedAt: null, clearedAt: null },
+  ];
+
+  const text = input.q?.trim();
+  if (text) {
+    and.push({ content: { contains: text, mode: "insensitive" } });
+  }
+
+  const fromTarget = input.from ? stripAt(input.from) : "";
+  if (fromTarget) {
+    and.push({
+      OR: [
+        { authorId: fromTarget },
+        { author: { username: { equals: fromTarget, mode: "insensitive" } } },
+        { author: { displayName: { equals: fromTarget, mode: "insensitive" } } },
+      ],
+    });
+  }
+
+  const mentionsTarget = input.mentions ? stripAt(input.mentions) : "";
+  if (mentionsTarget) {
+    const mentionedUser = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { id: mentionsTarget },
+          { username: { equals: mentionsTarget, mode: "insensitive" } },
+          { displayName: { equals: mentionsTarget, mode: "insensitive" } },
+        ],
+      },
+      select: { username: true },
+    });
+    const username = mentionedUser?.username ?? mentionsTarget;
+    and.push({ content: { contains: `@${username}`, mode: "insensitive" } });
+  }
+
+  if (input.has?.trim()) {
+    and.push(...buildHasConditions(input.has));
+  }
+
+  if (input.cursor) {
+    const cursorMessage = await prisma.message.findUnique({
+      where: { id: input.cursor },
+      select: { id: true, channelId: true, createdAt: true },
+    });
+    if (!cursorMessage || !channelIds.includes(cursorMessage.channelId)) {
+      throw new ValidationError("Cursor inválido");
+    }
+    and.push({ createdAt: { lt: cursorMessage.createdAt } });
+  }
+
+  const limit = Math.min(Math.max(input.limit ?? 25, 1), 50);
+  const rows = await prisma.message.findMany({
+    where: { AND: and },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+    include: MESSAGE_SEARCH_INCLUDE,
+  });
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const results: MessageSearchResult[] = page.map((row) => ({
+    ...toMessageDTO(row),
+    channelName:
+      (row as { channel?: { name?: string } | null }).channel?.name ??
+      channelNameById.get(row.channelId) ??
+      "",
+  }));
+  return {
+    results,
+    nextCursor:
+      hasMore && page.length > 0 ? page[page.length - 1].id : null,
+  };
+}
+
 export async function editChannelMessage(input: {
   channelId: string;
   messageId: string;
