@@ -1268,6 +1268,54 @@ describe("registerSocketHandlers (call:join/call:signal/call:leave)", () => {
     );
   });
 
+  it("call:chat:send inclui avatarUrl no payload e no histórico de call:join", async () => {
+    vi.mocked(prisma.user.findUnique).mockResolvedValue({
+      ...profileRow,
+      avatarUrl: "https://cdn.example/elysium.png",
+    } as any);
+    const first = capture("socket-1", "user-1");
+    await first.handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-1" },
+      vi.fn()
+    );
+    const ack = vi.fn();
+    await first.handlers["call:chat:send"](
+      { content: "com foto", clientMessageId: "chat-avatar" },
+      ack
+    );
+    expect(ack).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ok: true,
+        message: expect.objectContaining({
+          content: "com foto",
+          avatarUrl: "https://cdn.example/elysium.png",
+          color: "#3b82f6",
+        }),
+      })
+    );
+    expect(first.broadcastEmit).toHaveBeenCalledWith(
+      "call:chat:message",
+      expect.objectContaining({
+        content: "com foto",
+        avatarUrl: "https://cdn.example/elysium.png",
+      })
+    );
+
+    const second = capture("socket-2", "user-2");
+    const joinAck = vi.fn();
+    await second.handlers["call:join"](
+      { guildId: "g-1", channelId: "ch-1", userId: "user-2" },
+      joinAck
+    );
+    const body = joinAck.mock.calls[0][0];
+    expect(body.chat).toEqual([
+      expect.objectContaining({
+        content: "com foto",
+        avatarUrl: "https://cdn.example/elysium.png",
+      }),
+    ]);
+  });
+
   it("call:chat:send deduplica clientMessageId repetido", async () => {
     const { handlers, broadcastEmit } = capture();
     await handlers["call:join"](
