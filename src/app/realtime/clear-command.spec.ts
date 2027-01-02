@@ -141,11 +141,15 @@ describe("clearChannelMessages (/clear)", () => {
 });
 
 describe("histórico e respostas após /clear", () => {
-  it("listChannelMessages filtra mensagens limpas (clearedAt)", async () => {
+  it("listChannelMessages filtra mensagens apagadas e limpas (deletedAt/clearedAt)", async () => {
     await listChannelMessages({ channelId: "ch-1", userId: "owner-1" });
     expect(prisma.message.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ channelId: "ch-1", clearedAt: null }),
+        where: expect.objectContaining({
+          channelId: "ch-1",
+          deletedAt: null,
+          clearedAt: null,
+        }),
       })
     );
   });

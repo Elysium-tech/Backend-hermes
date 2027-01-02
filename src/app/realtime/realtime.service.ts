@@ -326,6 +326,7 @@ export async function listChannelMessages(input: {
   const rows = await prisma.message.findMany({
     where: {
       channelId: input.channelId,
+      deletedAt: null,
       clearedAt: null,
       ...(cursorCreatedAt ? { createdAt: { lt: cursorCreatedAt } } : {}),
     },
