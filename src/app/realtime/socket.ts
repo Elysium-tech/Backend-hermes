@@ -225,6 +225,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
         audio: parsed.data.audio,
+        attachments: parsed.data.attachments,
         replyToId: parsed.data.replyToId,
       });
       if (!deduplicated) {
@@ -478,6 +479,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         color: participant.color,
         content: parsed.data.content,
         audio: parsed.data.audio,
+        attachments: parsed.data.attachments,
       });
       if (!deduplicated) {
         io.to(room).emit("call:chat:message", message);
