@@ -133,6 +133,17 @@ export const editMessageBodySchema = z
 
 export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
 
+/** Corpo do POST /channels/:id/messages/:messageId/reactions — toggle de reação. */
+export const toggleReactionBodySchema = z.object({
+  emoji: z
+    .string()
+    .trim()
+    .min(1, "Emoji é obrigatório")
+    .max(32, "Emoji inválido"),
+});
+
+export type ToggleReactionBody = z.infer<typeof toggleReactionBodySchema>;
+
 export const markChannelReadSchema = z.object({
   lastReadMessageId: z.string().min(1).optional(),
 });
