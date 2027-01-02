@@ -46,6 +46,7 @@ export interface CallChatMessage {
   userId: string;
   displayName: string;
   username: string;
+  avatarUrl: string | null;
   color: string | null;
   content: string;
   kind: "TEXT" | "AUDIO" | "IMAGE" | "VIDEO";
@@ -288,6 +289,7 @@ export function appendCallChatMessage(
     userId: string;
     displayName: string;
     username: string;
+    avatarUrl?: string | null;
     color?: string | null;
     content: string;
     audio?: { url: string; durationMs: number };
@@ -335,6 +337,7 @@ export function appendCallChatMessage(
     userId: input.userId,
     displayName: input.displayName,
     username: input.username,
+    avatarUrl: input.avatarUrl ?? null,
     color: input.color ?? null,
     content: input.audio || attachments.length > 0 ? input.content.trim() : input.content,
     kind,
