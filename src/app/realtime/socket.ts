@@ -476,6 +476,7 @@ export function registerSocketHandlers(io: Server, socket: Socket): void {
         userId,
         displayName: participant.displayName,
         username: participant.username,
+        avatarUrl: participant.avatarUrl,
         color: participant.color,
         content: parsed.data.content,
         audio: parsed.data.audio,
