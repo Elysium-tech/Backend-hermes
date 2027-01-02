@@ -200,6 +200,7 @@ model Message {
   editedAt        DateTime?
   deletedAt       DateTime?
   deletedById     String?
+  clearedAt       DateTime?
   replyToId       String?
 
   channel   Channel    @relation(fields: [channelId], references: [id], onDelete: Cascade)

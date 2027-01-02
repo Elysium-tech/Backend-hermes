@@ -14,6 +14,7 @@ import {
 } from "../realtime/realtime.schema";
 import {
   addChannelMember,
+  clearChannelMessages,
   createChannel,
   deleteChannel,
   deleteChannelMessage,
@@ -178,6 +179,35 @@ channelRoutes.post(
             status
           )
         );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /channels/:id/clear — limpa até 100 mensagens recentes (ADMIN/OWNER).
+channelRoutes.post(
+  "/:id/clear",
+  authMiddleware,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const channelId = req.params.id as string;
+      const result = await clearChannelMessages({
+        channelId,
+        userId: req.user!.id,
+      });
+      if (result.cleared > 0) {
+        emitChannelEvent(channelId, "channel:cleared", result);
+        void notifyChannelUnread(channelId).catch(() => undefined);
+      }
+      return res.status(200).json(
+        ApiResponseFactory.success(
+          result,
+          result.cleared === 0
+            ? "Nenhuma mensagem para limpar"
+            : `${result.cleared} ${result.cleared === 1 ? "mensagem apagada" : "mensagens apagadas"}`
+        )
+      );
     } catch (err) {
       next(err);
     }
