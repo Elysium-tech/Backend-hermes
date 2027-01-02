@@ -77,6 +77,17 @@ type MessageAttachmentRow = {
   durationMs?: number | null;
 };
 
+type MessageReactionRow = {
+  emoji: string;
+  userId: string;
+};
+
+export interface MessageReactionDTO {
+  emoji: string;
+  count: number;
+  userIds: string[];
+}
+
 export function toMessageDTO(message: {
   id: string;
   channelId: string;
@@ -87,6 +98,7 @@ export function toMessageDTO(message: {
   audioUrl?: string | null;
   audioDurationMs?: number | null;
   attachments?: MessageAttachmentRow[];
+  reactions?: MessageReactionRow[];
   createdAt: Date;
   updatedAt: Date;
   editedAt?: Date | null;
@@ -109,6 +121,23 @@ export function toMessageDTO(message: {
         height: item.height ?? null,
         durationMs: item.durationMs ?? null,
       }));
+  const reactionMap = new Map<string, MessageReactionDTO>();
+  if (!deleted) {
+    for (const reaction of message.reactions ?? []) {
+      const current = reactionMap.get(reaction.emoji);
+      if (current) {
+        current.count += 1;
+        current.userIds.push(reaction.userId);
+      } else {
+        reactionMap.set(reaction.emoji, {
+          emoji: reaction.emoji,
+          count: 1,
+          userIds: [reaction.userId],
+        });
+      }
+    }
+  }
+  const reactions = deleted ? [] : [...reactionMap.values()];
   const reply = message.deletedAt ? null : (message.replyTo ?? null);
   const replyDeleted = Boolean(reply?.deletedAt);
   const resolvedKind =
@@ -130,6 +159,7 @@ export function toMessageDTO(message: {
     audioUrl,
     audioDurationMs: deleted ? null : (message.audioDurationMs ?? null),
     attachments,
+    reactions,
     createdAt: message.createdAt.toISOString(),
     updatedAt: message.updatedAt.toISOString(),
     editedAt: message.editedAt ? message.editedAt.toISOString() : null,
@@ -161,6 +191,10 @@ export type MessageDTO = ReturnType<typeof toMessageDTO>;
 const MESSAGE_QUERY_INCLUDE = {
   author: { select: MESSAGE_AUTHOR_SELECT },
   attachments: { orderBy: { createdAt: "asc" as const } },
+  reactions: {
+    select: { emoji: true, userId: true },
+    orderBy: { createdAt: "asc" as const },
+  },
   replyTo: {
     include: { author: { select: MESSAGE_AUTHOR_SELECT } },
   },
@@ -418,6 +452,57 @@ export async function deleteChannelMessage(input: {
     },
     include: MESSAGE_QUERY_INCLUDE,
   });
+  return toMessageDTO(updated);
+}
+
+export async function toggleMessageReaction(input: {
+  channelId: string;
+  messageId: string;
+  userId: string;
+  emoji: string;
+}): Promise<MessageDTO> {
+  await assertChannelMembership(input.channelId, input.userId);
+
+  const emoji = input.emoji.trim();
+  if (!emoji) {
+    throw new ValidationError("Emoji é obrigatório");
+  }
+
+  const message = await prisma.message.findUnique({
+    where: { id: input.messageId },
+    include: MESSAGE_QUERY_INCLUDE,
+  });
+  if (!message || message.channelId !== input.channelId) {
+    throw new NotFoundError("Mensagem não encontrada");
+  }
+  if (message.deletedAt) {
+    throw new ConflictError("Mensagem apagada não recebe reações");
+  }
+
+  const existing = await prisma.reaction.findUnique({
+    where: {
+      messageId_userId_emoji: {
+        messageId: input.messageId,
+        userId: input.userId,
+        emoji,
+      },
+    },
+  });
+  if (existing) {
+    await prisma.reaction.delete({ where: { id: existing.id } });
+  } else {
+    await prisma.reaction.create({
+      data: { messageId: input.messageId, userId: input.userId, emoji },
+    });
+  }
+
+  const updated = await prisma.message.findUnique({
+    where: { id: input.messageId },
+    include: MESSAGE_QUERY_INCLUDE,
+  });
+  if (!updated) {
+    throw new NotFoundError("Mensagem não encontrada");
+  }
   return toMessageDTO(updated);
 }
 
