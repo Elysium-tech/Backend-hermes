@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { randomBytes } from "node:crypto";
 import { prisma } from "../database/prisma";
+import { logger } from "../../shared/logger";
 import { ApiError } from "../@types/api/api-error";
 import { ForbiddenError } from "../@types/errors/forbidden-error";
 import { NotFoundError } from "../@types/errors/not-found-error";
@@ -325,6 +326,7 @@ export async function listChannelMessages(input: {
   const rows = await prisma.message.findMany({
     where: {
       channelId: input.channelId,
+      clearedAt: null,
       ...(cursorCreatedAt ? { createdAt: { lt: cursorCreatedAt } } : {}),
     },
     orderBy: { createdAt: "desc" },
@@ -453,6 +455,82 @@ export async function deleteChannelMessage(input: {
     include: MESSAGE_QUERY_INCLUDE,
   });
   return toMessageDTO(updated);
+}
+
+export const CHANNEL_CLEAR_LIMIT = 100;
+
+export interface ClearChannelResult {
+  channelId: string;
+  cleared: number;
+  clearedAt: string | null;
+  messageIds: string[];
+}
+
+/**
+ * Limpa as últimas até 100 mensagens do canal via soft delete em lote.
+ * Permissão: `message:delete_any` (ADMIN/OWNER). Mantém `replyToId` das
+ * respostas para que o preview vire "Mensagem apagada", mas `listChannelMessages`
+ * ignora mensagens com `clearedAt` preenchido.
+ */
+export async function clearChannelMessages(input: {
+  channelId: string;
+  userId: string;
+}): Promise<ClearChannelResult> {
+  const channel = await prisma.channel.findUnique({
+    where: { id: input.channelId },
+    select: { id: true, guildId: true },
+  });
+  if (!channel) {
+    throw new NotFoundError("Canal não encontrado");
+  }
+  await assertGuildPermission(
+    channel.guildId,
+    input.userId,
+    PERMISSIONS.MESSAGE_DELETE_ANY
+  );
+
+  const rows = await prisma.message.findMany({
+    where: { channelId: input.channelId, clearedAt: null },
+    orderBy: { createdAt: "desc" },
+    take: CHANNEL_CLEAR_LIMIT,
+    select: { id: true },
+  });
+  if (rows.length === 0) {
+    return {
+      channelId: input.channelId,
+      cleared: 0,
+      clearedAt: null,
+      messageIds: [],
+    };
+  }
+
+  const clearedAt = new Date();
+  const messageIds = rows.map((row) => row.id);
+  await prisma.message.updateMany({
+    where: { id: { in: messageIds }, clearedAt: null },
+    data: {
+      deletedAt: clearedAt,
+      deletedById: input.userId,
+      clearedAt,
+    },
+  });
+  logger.info(
+    {
+      audit: "channel.clear",
+      actorId: input.userId,
+      guildId: channel.guildId,
+      channelId: input.channelId,
+      cleared: messageIds.length,
+      limit: CHANNEL_CLEAR_LIMIT,
+    },
+    "Mensagens do canal limpas"
+  );
+  return {
+    channelId: input.channelId,
+    cleared: messageIds.length,
+    clearedAt: clearedAt.toISOString(),
+    messageIds,
+  };
 }
 
 export async function toggleMessageReaction(input: {
