@@ -187,9 +187,27 @@ model Message {
   replyTo   Message?   @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
   replies   Message[]  @relation("MessageReplies")
   reactions Reaction[]
+  attachments MessageAttachment[]
 
   @@index([channelId, createdAt])
   @@index([replyToId])
+}
+
+model MessageAttachment {
+  id         String   @id @default(uuid())
+  messageId  String
+  type       String
+  url        String
+  mimeType   String
+  size       Int
+  width      Int?
+  height     Int?
+  durationMs Int?
+  createdAt  DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
 }
 
 model Reaction {

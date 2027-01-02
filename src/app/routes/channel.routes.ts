@@ -162,6 +162,7 @@ channelRoutes.post(
         content: parsed.data.content,
         clientMessageId: parsed.data.clientMessageId,
         audio: parsed.data.audio,
+        attachments: parsed.data.attachments,
         replyToId: parsed.data.replyToId,
       });
       if (!deduplicated) void notifyChannelUnread(req.params.id as string).catch(() => undefined);
@@ -198,6 +199,7 @@ channelRoutes.patch(
         messageId: req.params.messageId as string,
         userId: req.user!.id,
         content: parsed.data.content,
+        removeAttachmentIds: parsed.data.removeAttachmentIds,
       });
       emitChannelEvent(channelId, "message:updated", message);
       void notifyChannelUnread(channelId).catch(() => undefined);
