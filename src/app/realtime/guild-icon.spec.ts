@@ -21,6 +21,9 @@ const { mockPrisma, mockEmit } = vi.hoisted(() => {
     channel: {
       create: vi.fn(),
     },
+    channelCategory: {
+      create: vi.fn(),
+    },
     guildMember: {
       findUnique: vi.fn(),
       create: vi.fn(),
@@ -52,6 +55,7 @@ import { createGuild, updateGuild } from "./realtime.service";
 describe("Guild iconUrl (Item 1)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPrisma.channelCategory.create.mockResolvedValue({ id: "cat-1" });
   });
 
   it("createGuildSchema aceita /media/image/<uuid> válido, vazio/null e rejeita URLs externas", () => {

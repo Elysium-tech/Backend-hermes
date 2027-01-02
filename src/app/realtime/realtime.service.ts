@@ -589,7 +589,21 @@ export async function listGuildsForUser(userId: string) {
       createdAt: true,
       updatedAt: true,
       channels: {
-        select: { id: true, name: true, topic: true, type: true },
+        select: { id: true, name: true, topic: true, type: true, categoryId: true },
+        orderBy: { createdAt: "asc" },
+      },
+      categories: {
+        select: {
+          id: true,
+          name: true,
+          icon: true,
+          position: true,
+          channels: {
+            select: { id: true, name: true, topic: true, type: true, categoryId: true },
+            orderBy: { createdAt: "asc" },
+          },
+        },
+        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
       },
     },
     orderBy: { createdAt: "asc" },
@@ -633,12 +647,17 @@ export async function listGuildsForUser(userId: string) {
       guild.ownerId === userId
         ? "OWNER"
         : (roleByGuild.get(guild.id) ?? "MEMBER");
+    const withCounts = <T extends { id: string }>(channel: T) => ({
+      ...channel,
+      ...(unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 }),
+    });
     return {
       ...guild,
-      channels: guild.channels.map((channel) => {
-        const counts = unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 };
-        return { ...channel, ...counts };
-      }),
+      channels: guild.channels.map(withCounts),
+      categories: (guild.categories ?? []).map((category) => ({
+        ...category,
+        channels: category.channels.map(withCounts),
+      })),
       role,
       permissions: permissionsForRole(role),
     };
@@ -654,19 +673,41 @@ export async function getGuildForUser(
   if (!role) {
     throw new ForbiddenError("Sem acesso a este servidor");
   }
-  const channels = await prisma.channel.findMany({
-    where: { guildId: guild.id },
-    select: { id: true, name: true, topic: true, type: true },
-  });
+  const [channels, categories] = await Promise.all([
+    prisma.channel.findMany({
+      where: { guildId: guild.id },
+      select: { id: true, name: true, topic: true, type: true, categoryId: true },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.channelCategory.findMany({
+      where: { guildId: guild.id },
+      select: {
+        id: true,
+        name: true,
+        icon: true,
+        position: true,
+        channels: {
+          select: { id: true, name: true, topic: true, type: true, categoryId: true },
+          orderBy: { createdAt: "asc" },
+        },
+      },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    }),
+  ]);
   const unreadByChannel = await getChannelUnreadCounts(
     userId,
     channels.map((channel) => channel.id)
   );
+  const withCounts = <T extends { id: string }>(channel: T) => ({
+    ...channel,
+    ...(unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 }),
+  });
   return {
     ...guild,
-    channels: channels.map((channel) => ({
-      ...channel,
-      ...(unreadByChannel[channel.id] ?? { unreadCount: 0, mentionCount: 0 }),
+    channels: channels.map(withCounts),
+    categories: categories.map((category) => ({
+      ...category,
+      channels: category.channels.map(withCounts),
     })),
     role,
     permissions: permissionsForRole(role),
@@ -703,9 +744,13 @@ export async function createGuild(
             ownerId,
           },
         });
+        const category = await tx.channelCategory.create({
+          data: { guildId: guild.id, name: "Canais", position: 0 },
+        });
         const channel = await tx.channel.create({
           data: {
             guildId: guild.id,
+            categoryId: category.id,
             name: "geral",
             topic: "Canal geral",
           },
@@ -716,7 +761,7 @@ export async function createGuild(
         await tx.channelMember.create({
           data: { channelId: channel.id, userId: ownerId, role: "OWNER" },
         });
-        return { guild, defaultChannel: channel };
+        return { guild, defaultCategory: category, defaultChannel: channel };
       });
     } catch (err) {
       if (!isUniqueConstraintError(err)) throw err;
@@ -734,9 +779,36 @@ export async function createChannel(
     requesterId,
     PERMISSIONS.CHANNEL_CREATE
   );
+  let categoryId: string | null = null;
+  if (input.categoryId) {
+    const category = await prisma.channelCategory.findUnique({
+      where: { id: input.categoryId },
+      select: { id: true, guildId: true },
+    });
+    if (!category || category.guildId !== guild.id) {
+      throw new ValidationError("Categoria não encontrada neste servidor");
+    }
+    categoryId = category.id;
+  } else {
+    const category = await prisma.channelCategory.findFirst({
+      where: { guildId: guild.id },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+      select: { id: true },
+    });
+    if (category) {
+      categoryId = category.id;
+    } else {
+      const createdCategory = await prisma.channelCategory.create({
+        data: { guildId: guild.id, name: "Canais", position: 0 },
+      });
+      categoryId = createdCategory.id;
+    }
+  }
+
   const channel = await prisma.channel.create({
     data: {
       guildId: guild.id,
+      categoryId,
       name: input.name,
       topic: input.topic,
       type: input.type,
@@ -1053,13 +1125,162 @@ export async function updateChannel(
     actorId,
     PERMISSIONS.CHANNEL_UPDATE
   );
+  if (input.categoryId !== undefined && input.categoryId !== null) {
+    const category = await prisma.channelCategory.findUnique({
+      where: { id: input.categoryId },
+      select: { id: true, guildId: true },
+    });
+    if (!category || category.guildId !== channel.guildId) {
+      throw new ValidationError("Categoria não encontrada neste servidor");
+    }
+  }
   return prisma.channel.update({
     where: { id: channelId },
     data: {
       ...(input.name !== undefined ? { name: input.name } : {}),
       ...(input.topic !== undefined ? { topic: input.topic } : {}),
+      ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
     },
   });
+}
+
+export async function createChannelCategory(
+  actorId: string,
+  guildIdOrSlug: string,
+  input: { name: string; icon?: string | null }
+) {
+  const { guild } = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.CHANNEL_CREATE
+  );
+  const last = await prisma.channelCategory.findFirst({
+    where: { guildId: guild.id },
+    orderBy: { position: "desc" },
+    select: { position: true },
+  });
+  return prisma.channelCategory.create({
+    data: {
+      guildId: guild.id,
+      name: input.name.trim(),
+      icon: input.icon?.trim() || null,
+      position: (last?.position ?? -1) + 1,
+    },
+  });
+}
+
+export async function updateChannelCategory(
+  actorId: string,
+  guildIdOrSlug: string,
+  categoryId: string,
+  input: { name?: string; icon?: string | null; position?: number }
+) {
+  const { guild } = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.CHANNEL_UPDATE
+  );
+  const category = await prisma.channelCategory.findUnique({
+    where: { id: categoryId },
+    select: { id: true, guildId: true },
+  });
+  if (!category || category.guildId !== guild.id) {
+    throw new NotFoundError("Categoria não encontrada");
+  }
+
+  if (input.position !== undefined) {
+    const siblings = await prisma.channelCategory.findMany({
+      where: { guildId: guild.id },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+      select: { id: true },
+    });
+    const order = siblings.map((item) => item.id).filter((id) => id !== categoryId);
+    const targetIndex = Math.min(Math.max(input.position, 0), order.length);
+    order.splice(targetIndex, 0, categoryId);
+    await prisma.$transaction(
+      order.map((id, index) =>
+        prisma.channelCategory.update({
+          where: { id },
+          data: { position: index },
+        })
+      )
+    );
+  }
+
+  if (input.name !== undefined || input.icon !== undefined) {
+    return prisma.channelCategory.update({
+      where: { id: categoryId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.icon !== undefined ? { icon: input.icon?.trim() || null } : {}),
+      },
+    });
+  }
+  const updated = await prisma.channelCategory.findUnique({
+    where: { id: categoryId },
+  });
+  if (!updated) throw new NotFoundError("Categoria não encontrada");
+  return updated;
+}
+
+export async function deleteChannelCategory(
+  actorId: string,
+  guildIdOrSlug: string,
+  categoryId: string
+) {
+  const { guild } = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.CHANNEL_DELETE
+  );
+  const category = await prisma.channelCategory.findUnique({
+    where: { id: categoryId },
+    select: { id: true, guildId: true },
+  });
+  if (!category || category.guildId !== guild.id) {
+    throw new NotFoundError("Categoria não encontrada");
+  }
+  await prisma.$transaction([
+    prisma.channel.updateMany({
+      where: { categoryId },
+      data: { categoryId: null },
+    }),
+    prisma.channelCategory.delete({ where: { id: categoryId } }),
+  ]);
+  return { id: categoryId, guildId: guild.id };
+}
+
+export async function reorderChannelCategories(
+  actorId: string,
+  guildIdOrSlug: string,
+  order: string[]
+) {
+  const { guild } = await assertGuildPermission(
+    guildIdOrSlug,
+    actorId,
+    PERMISSIONS.CHANNEL_UPDATE
+  );
+  const categories = await prisma.channelCategory.findMany({
+    where: { guildId: guild.id },
+    select: { id: true },
+  });
+  const known = new Set(categories.map((category) => category.id));
+  if (
+    order.length !== known.size ||
+    new Set(order).size !== order.length ||
+    order.some((id) => !known.has(id))
+  ) {
+    throw new ValidationError("Ordem de categorias inválida");
+  }
+  await prisma.$transaction(
+    order.map((id, index) =>
+      prisma.channelCategory.update({
+        where: { id },
+        data: { position: index },
+      })
+    )
+  );
+  return { guildId: guild.id, order };
 }
 
 export async function deleteChannel(actorId: string, channelId: string) {

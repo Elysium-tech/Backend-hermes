@@ -255,6 +255,7 @@ channelRoutes.patch(
         guildId: updated.guildId,
         name: updated.name,
         topic: updated.topic,
+        categoryId: updated.categoryId,
       });
       return res
         .status(200)
